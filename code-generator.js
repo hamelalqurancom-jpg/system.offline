@@ -4,8 +4,8 @@
 //
 //  يُستخدم من الأنظمة الثلاثة:
 //    1. نظام إدارة الدروس (app.js / IndexedDB)
-//    2. نظام SMS / الحجز   (auto-activate.js / Firestore)
-//    3. المنصة التعليمية   (platform-subscriptions.js / Firebase)
+//    2. نظام الحجز المحلي   (auto-activate.js / Firestore)
+//    3. النظام   (platform-subscriptions.js / Firebase)
 //
 //  صيغة الكود:
 //    - 12 رقمًا إنجليزيًا فقط  (0-9)

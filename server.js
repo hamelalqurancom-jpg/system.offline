@@ -48,5 +48,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-    console.log(`Al-Amin is running at http://${host}:${port}`);
+    console.log(`نظام إدارة الدروس يعمل at http://${host}:${port}`);
 });

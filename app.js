@@ -1,3 +1,211 @@
+
+// ============================================================
+//  RBAC — Role-Based Access Control System
+//  نظام الصلاحيات المتكامل للسيستم
+//
+//  الأدوار:
+//    admin    → المشرف  (كلمة المرور: 20062006) — كل الصلاحيات
+//    employee → الموظف  (كلمة المرور: 2446)     — صلاحيات محدودة
+//
+//  الاستخدام:
+//    RBAC.getRole()         → 'admin' | 'employee' | null
+//    RBAC.isAdmin()         → boolean
+//    RBAC.can(permission)   → boolean
+//    RBAC.applyToUI()       → يُطبّق الصلاحيات على الـ DOM
+// ============================================================
+
+const RBAC = (() => {
+  const ROLES = {
+    admin:    'admin',
+    employee: 'employee',
+  };
+
+  const PASSWORDS = {
+    admin:    '20062006',
+    employee: '2446',
+  };
+
+  // الصلاحيات الممنوعة على الموظف
+  const EMPLOYEE_FORBIDDEN = [
+    'view_treasury', 'view_finance', 'view_payments',
+    'view_shifts', 'view_backup', 'view_analytics',
+    'view_certificates', 'view_hall', 'view_dashboard',
+    'view_platform_codes', 'view_platform_activation',
+    'view_daily_treasury',
+    'delete_student', 'delete_group', 'delete_exam',
+    'delete_payment', 'delete_expense',
+    'view_sync_details', 'view_api_data',
+    'manage_courses', 'manage_settings', 'manage_users',
+  ];
+
+  let _role = sessionStorage.getItem('app_role') || null;
+
+  return {
+    PASSWORDS,
+
+    login(role) {
+      _role = role;
+      sessionStorage.setItem('app_role', role);
+    },
+
+    logout() {
+      _role = null;
+      sessionStorage.removeItem('app_role');
+    },
+
+    getRole() { return _role; },
+
+    isAdmin()    { return _role === ROLES.admin; },
+    isEmployee() { return _role === ROLES.employee; },
+    isLoggedIn() { return _role !== null; },
+
+    can(permission) {
+      if (!_role) return false;
+      if (_role === ROLES.admin) return true;
+      return !EMPLOYEE_FORBIDDEN.includes(permission);
+    },
+
+    canDelete() {
+      return _role === ROLES.admin;
+    },
+
+    // ─── تطبيق الصلاحيات على الـ sidebar ───────────────────
+    applyToUI() {
+      const role = _role;
+      if (!role) return;
+
+      // ── الـ nav items ──
+      document.querySelectorAll('.nav-item[data-rbac]').forEach(item => {
+        const rbac = item.getAttribute('data-rbac');
+        if (rbac === 'all') {
+          item.style.display = '';
+        } else if (rbac === 'admin') {
+          item.style.display = role === 'admin' ? '' : 'none';
+        } else if (rbac === 'employee') {
+          item.style.display = role === 'employee' ? '' : 'none';
+        }
+      });
+
+      // ── الـ header badge ──
+      const userSpan = document.querySelector('.user-profile span');
+      if (userSpan) {
+        userSpan.textContent = role === 'admin' ? 'المشرف' : 'الموظف';
+      }
+      const avatarEl = document.querySelector('.user-profile .avatar');
+      if (avatarEl) {
+        avatarEl.textContent = role === 'admin' ? 'A' : 'E';
+        avatarEl.style.background = role === 'admin'
+          ? 'linear-gradient(135deg, #4f46e5, #7c3aed)'
+          : 'linear-gradient(135deg, #0ea5e9, #0284c7)';
+      }
+
+      // ── إخفاء أزرار الحذف للموظف ──
+      if (role === 'employee') {
+        // أزرار الحذف في جداول الطلاب — يُخفيها CSS hook
+        document.body.classList.add('rbac-employee');
+        document.body.classList.remove('rbac-admin');
+      } else {
+        document.body.classList.add('rbac-admin');
+        document.body.classList.remove('rbac-employee');
+      }
+    },
+
+    // ─── الوصول المباشر للـ sections (حماية Backend) ──────
+    canViewSection(sectionName) {
+      if (!_role) return false;
+      if (_role === ROLES.admin) return true;
+      // الأقسام المحظورة على الموظف
+      const forbidden = [
+        'dashboard', 'payments', 'daily-treasury', 'shifts',
+        'backup', 'analytics', 'certificates', 'hall',
+        'platform-codes', 'platform-activation',
+      ];
+      return !forbidden.includes(sectionName);
+    },
+
+    // ─── تسجيل في Activity Log ──────────────────────────────
+    log(action, details = '') {
+      const entry = {
+        id: Date.now(),
+        role: _role,
+        action,
+        details,
+        time: new Date().toISOString(),
+      };
+      try {
+        const logs = JSON.parse(localStorage.getItem('activity_log') || '[]');
+        logs.unshift(entry);
+        if (logs.length > 500) logs.splice(500);
+        localStorage.setItem('activity_log', JSON.stringify(logs));
+      } catch(e) {}
+    },
+  };
+})();
+
+// ─── RBAC Guard للحذف ────────────────────────────────────────
+function rbacGuardDelete(actionName = 'الحذف') {
+  if (!RBAC.canDelete()) {
+    showNotification(`⛔ الموظف لا يملك صلاحية ${actionName}. يرجى مراجعة المشرف.`, 'error');
+    RBAC.log('delete_denied', actionName);
+    return false;
+  }
+  return true;
+}
+
+// تصدير عالمي
+window.rbacGuardDelete = rbacGuardDelete;
+window.RBAC = RBAC;
+// selectLoginRole: removed
+window.employeeExportStudents = employeeExportStudents;
+window.employeeSyncPending = employeeSyncPending;
+window.employeeSyncPlatform = employeeSyncPlatform;
+
+// ─── CSS للموظف: إخفاء أزرار الحذف ──────────────────────────
+(function injectRBACStyles() {
+  const style = document.createElement('style');
+  style.id = 'rbac-styles';
+  style.textContent = `
+    /* إخفاء أزرار الحذف للموظف */
+    body.rbac-employee .btn-delete,
+    body.rbac-employee [onclick*="deleteStudent"],
+    body.rbac-employee [onclick*="deleteGroup"],
+    body.rbac-employee [onclick*="deleteExam"],
+    body.rbac-employee [onclick*="deletePayment"],
+    body.rbac-employee [onclick*="deleteExpense"],
+    body.rbac-employee [onclick*="deleteScore"],
+    body.rbac-employee [onclick*="clearAllData"],
+    body.rbac-employee [onclick*="restoreBackup"],
+    body.rbac-employee [onclick*="showPasswordManagement"],
+    body.rbac-employee .admin-only-btn { display: none !important; }
+
+    /* Role badge في login screen */
+    #role-btn-employee.active-role,
+    #role-btn-admin.active-role {
+      background: rgba(255,255,255,0.35) !important;
+      border-color: rgba(255,255,255,0.8) !important;
+      box-shadow: 0 0 0 3px rgba(255,255,255,0.25);
+      transform: scale(1.05);
+    }
+  `;
+  document.head.appendChild(style);
+})();
+
+// selectLoginRole: محذوفة — النظام يتعرف على الدور من الباسورد تلقائياً
+
+// ─── وظائف مزامنة المنصة (معطّلة — النظام يعمل أوفلاين فقط) ──────────────────
+
+async function employeeExportStudents() {
+  showNotification('⚠️ خاصية التصدير معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
+}
+
+async function employeeSyncPending() {
+  showNotification('⚠️ خاصية المزامنة معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
+}
+
+async function employeeSyncPlatform() {
+  showNotification('⚠️ خاصية المزامنة معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
+}
+
 /**
  * نظام إدارة الدروس v2.0 - Core Intelligence Engine
  * Specialized for Mr. Mohamed's Education Center
@@ -120,13 +328,44 @@ const StorageEngine = {
         const CHUNK_SIZE = 5000;
         for (let i = 0; i < data.length; i += CHUNK_SIZE) {
             const chunk = data.slice(i, i + CHUNK_SIZE);
-            const transaction = this.db.transaction([storeName], "readwrite");
-            const store = transaction.objectStore(storeName);
-            chunk.forEach(item => store.put(item));
-            await new Promise((resolve, reject) => {
-                transaction.oncomplete = () => resolve();
-                transaction.onerror = (e) => reject(e);
+            // ── محاولة 1: إدراج الـ chunk كامل في transaction واحدة ──
+            const success = await new Promise((resolve) => {
+                const transaction = this.db.transaction([storeName], "readwrite");
+                const store = transaction.objectStore(storeName);
+                chunk.forEach(item => store.put(item));
+                transaction.oncomplete = () => resolve(true);
+                transaction.onerror = () => resolve(false);
+                transaction.onabort = () => resolve(false);
             });
+
+            // ── محاولة 2 (fallback): إدراج كل سجل منفرداً لتجاوز ConstraintError على unique indexes ──
+            if (!success) {
+                for (const item of chunk) {
+                    await new Promise((resolve) => {
+                        const tx = this.db.transaction([storeName], "readwrite");
+                        const st = tx.objectStore(storeName);
+                        // إذا كان الجدول "students" وفيه unique index على qrCode،
+                        // نحذف السجل القديم بنفس الـ qrCode أولاً ثم نُضيف الجديد
+                        if (storeName === 'students' && item.qrCode) {
+                            const idxReq = st.index('qrCode').getKey(item.qrCode);
+                            idxReq.onsuccess = (e) => {
+                                const existingKey = e.target.result;
+                                if (existingKey !== undefined && existingKey !== item.id) {
+                                    // حذف السجل القديم بالـ qrCode المتكرر قبل الإضافة
+                                    st.delete(existingKey);
+                                }
+                                st.put(item);
+                            };
+                            idxReq.onerror = () => { st.put(item); };
+                        } else {
+                            st.put(item);
+                        }
+                        tx.oncomplete = () => resolve();
+                        tx.onerror = () => resolve();   // تجاهل الخطأ ومتابعة باقي السجلات
+                        tx.onabort = () => resolve();
+                    });
+                }
+            }
         }
     },
 
@@ -137,20 +376,6 @@ const StorageEngine = {
         const store = transaction.objectStore(storeName);
         store.delete(id);
         return new Promise((resolve) => transaction.oncomplete = () => resolve());
-    },
-
-    async clearAndSave(storeName, data) {
-        if (!this.db) await this.init();
-        if (!this.db || !this.db.objectStoreNames.contains(storeName)) return;
-        const arr = Array.isArray(data) ? data : (data ? [data] : []);
-        const transaction = this.db.transaction([storeName], "readwrite");
-        const store = transaction.objectStore(storeName);
-        store.clear();
-        arr.forEach(item => store.put(item));
-        return new Promise((resolve, reject) => {
-            transaction.oncomplete = () => resolve();
-            transaction.onerror = (e) => reject(e);
-        });
     },
 
     async get(storeName, id) {
@@ -344,7 +569,28 @@ const db = {
             window.gradesList = gradesList;
         }
 
-        // الـ booking groups الثابتة أُزيلت — المجموعات تُدار يدوياً فقط
+        // ── ضمان المجاميع الثابتة في كل load ──────────────────────
+        // الـ 6 مجاميع (g2a-g2c, g3a-g3c) لازم موجودة دايماً
+        const bookingIds = ['g2a','g2b','g2c','g3a','g3b','g3c'];
+        const missingGroups = bookingIds.filter(bid => !this.groups.find(g => String(g.id) === bid));
+        if (missingGroups.length > 0) {
+            const DEFS = [
+                { id:'g2a', name:'مجموعة A — ثاني ثانوي', days:'السبت والثلاثاء',  time:'٤:٠٠ م — ٦:٠٠ م', grade:'2', price:350 },
+                { id:'g2b', name:'مجموعة B — ثاني ثانوي', days:'الأحد والأربعاء',  time:'٥:٠٠ م — ٧:٠٠ م', grade:'2', price:350 },
+                { id:'g2c', name:'مجموعة C — ثاني ثانوي', days:'الاثنين والخميس', time:'٦:٠٠ م — ٨:٠٠ م', grade:'2', price:350 },
+                { id:'g3a', name:'مجموعة A — ثالث ثانوي', days:'السبت والثلاثاء',  time:'٢:٠٠ م — ٤:٠٠ م', grade:'3', price:400 },
+                { id:'g3b', name:'مجموعة B — ثالث ثانوي', days:'الأحد والأربعاء',  time:'٣:٠٠ م — ٥:٠٠ م', grade:'3', price:400 },
+                { id:'g3c', name:'مجموعة C — ثالث ثانوي', days:'الاثنين والخميس', time:'٧:٠٠ م — ٩:٠٠ م', grade:'3', price:400 },
+            ];
+            const toAdd = [];
+            for (const def of DEFS) {
+                if (!this.groups.find(g => String(g.id) === def.id)) {
+                    this.groups.push({ ...def });
+                    toAdd.push({ ...def });
+                }
+            }
+            if (toAdd.length) await StorageEngine.save('groups', toAdd);
+        }
 
         if (typeof renderStudents === 'function') renderStudents();
         if (typeof syncUIWithContext === 'function') syncUIWithContext();
@@ -468,11 +714,24 @@ function buildRecordIdentity(table, record) {
     }
 
     if (['attendance', 'payments', 'expenses', 'scores', 'studentHandouts', 'rewards'].includes(table)) {
+        // 🔧 الإصلاح: للحضور، نضيف التوقيت الدقيق (timestamp) أو ID فريد لتمييز كل حضور عن الآخر
+        // هذا يضمن أن حضور الطالب 5 مرات في نفس اليوم سيتم احتسابها كـ 5 حضورات منفصلة
         const studentId = pickFirstValue(record, ['studentId', 'studentID', 'student']);
         const date = pickFirstValue(record, ['date', 'createdAt', 'day']);
         const amount = pickFirstValue(record, ['amount', 'value', 'paid', 'total']);
         const kind = pickFirstValue(record, ['type', 'status', 'examId', 'handoutId', 'description', 'note', 'title', 'reason']);
         const extra = pickFirstValue(record, ['cycleId', 'sessionId', 'month', 'grade', 'groupId']);
+        
+        // للحضور: أضف التوقيت الدقيق أو الوقت لجعل كل حضور فريد
+        if (table === 'attendance') {
+            const timestamp = pickFirstValue(record, ['timestamp', 'time', 'checkInTime', 'checkedAt']);
+            const uniqueId = pickFirstValue(record, ['id', '_id', 'uniqueId']);
+            if (studentId || date) {
+                // ⭐ النقطة الحساسة: كل حضور له timestamp/time فريد أو id فريد
+                return `${table}:natural:${normalizeIdentityValue(studentId)}|${normalizeIdentityValue(date)}|${normalizeIdentityValue(timestamp || uniqueId)}`;
+            }
+        }
+        
         if (studentId || date || amount || kind || extra) {
             return `${table}:natural:${normalizeIdentityValue(studentId)}|${normalizeIdentityValue(date)}|${normalizeIdentityValue(amount)}|${normalizeIdentityValue(kind)}|${normalizeIdentityValue(extra)}`;
         }
@@ -585,7 +844,7 @@ async function mergeTableWithoutDuplicates(table, incomingRows) {
 }
 
 async function hydrateDatabase(dataBlob) {
-    if (!dataBlob || (typeof dataBlob === 'string' && dataBlob.trim().length === 0)) {
+    if (!dataBlob) {
         console.error('hydrateDatabase: Empty input');
         return false;
     }
@@ -594,57 +853,55 @@ async function hydrateDatabase(dataBlob) {
 
     let processedData = null;
 
-    // 1. ULTRA-RESILIENT EXTRACTION
-    if (typeof dataBlob === 'string') {
-        const trimmed = dataBlob.trim();
-        try {
-            // Perfect Case: Clean JSON
-            processedData = JSON.parse(trimmed);
-        } catch (e1) {
-            console.log('Not strict JSON, attempting JS extraction...');
-            try {
-                // Heuristic: Extract the primary object block { ... }
-                // This handles data.js files that have assignments, comments, or trailing semicolons
-                const firstBrace = trimmed.indexOf('{');
-                const lastBrace = trimmed.lastIndexOf('}');
-
-                if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-                    let rawBlock = trimmed.substring(firstBrace, lastBrace + 1);
-
-                    // Dangerous but necessary for legacy files that aren't strict JSON (unquoted keys, etc.)
-                    // We wrap it in parentheses to make it an expression
-                    try {
-                        // Use Function instead of eval for a bit more isolation
-                        processedData = new Function(`return (${rawBlock})`)();
-                    } catch (e2) {
-                        // If that fails, try a desperate JSON fix (quoting keys)
-                        // but usually the legacy exports were created via stringify, so should be close to JSON
-                        console.error('JS Object parsing failed', e2);
-                    }
-                }
-            } catch (e3) {
-                console.error('Critical extraction error', e3);
-            }
-        }
-    } else {
+    // ── إذا كان dataBlob كائناً مباشراً (من importData الجديد) ──
+    if (typeof dataBlob === 'object' && !Array.isArray(dataBlob)) {
         processedData = dataBlob;
+    } else if (Array.isArray(dataBlob)) {
+        processedData = { students: dataBlob };
+    } else if (typeof dataBlob === 'string') {
+        const trimmed = dataBlob.trim();
+        if (trimmed.length < 10) {
+            console.error('hydrateDatabase: String too short');
+            return false;
+        }
+
+        // Strategy 1: JSON مباشر
+        try { processedData = JSON.parse(trimmed); } catch (_) {}
+
+        // Strategy 2: window.edu_initial_data = {...};
+        if (!processedData) {
+            try {
+                const m = trimmed.match(/window\.edu_initial_data\s*=\s*([\s\S]+);/);
+                if (m && m[1]) {
+                    const jsonStr = m[1].substring(0, m[1].lastIndexOf('}') + 1).trim();
+                    processedData = JSON.parse(jsonStr);
+                }
+            } catch (_) {}
+        }
+
+        // Strategy 3: أول { ... } بلوك
+        if (!processedData) {
+            try {
+                const first = trimmed.indexOf('{');
+                const last  = trimmed.lastIndexOf('}');
+                if (first !== -1 && last > first) {
+                    processedData = JSON.parse(trimmed.substring(first, last + 1));
+                }
+            } catch (_) {}
+        }
+
+        // Strategy 4: مصفوفة []
+        if (!processedData && trimmed.startsWith('[')) {
+            try {
+                const arr = JSON.parse(trimmed);
+                if (Array.isArray(arr)) processedData = { students: arr };
+            } catch (_) {}
+        }
     }
 
     if (!processedData || typeof processedData !== 'object') {
-        // Last-last chance: Check if it's a raw array (maybe just a student list backup)
-        try {
-            if (typeof dataBlob === 'string' && dataBlob.trim().startsWith('[')) {
-                const arr = JSON.parse(dataBlob.trim());
-                if (Array.isArray(arr)) {
-                    processedData = { students: arr }; // Assume they are students
-                }
-            }
-        } catch (e) { }
-
-        if (!processedData) {
-            console.error('hydrateDatabase: All extraction strategies failed.');
-            return false;
-        }
+        console.error('hydrateDatabase: All extraction strategies failed.');
+        return false;
     }
 
     // 2. Normalization Strategy
@@ -688,16 +945,21 @@ async function hydrateDatabase(dataBlob) {
             (table === 'students' && Array.isArray(processedData) ? processedData : null);
 
         if (dataArray && Array.isArray(dataArray) && dataArray.length > 0) {
-            console.log(`⏳ Importing ${table}...`);
+            console.log(`⏳ استيراد جدول "${table}"... (${dataArray.length} عنصر)`);
             const result = await mergeTableWithoutDuplicates(table, dataArray);
             if (result.added > 0 || result.updated > 0) tablesImported++;
             totalAdded += result.added;
             totalUpdated += result.updated;
             totalSkipped += result.skipped;
+            
+            // 🔧 تسجيل تفصيلي لكل جدول
+            console.log(`✅ جدول "${table}": +${result.added} جديد, ${result.updated} محدّث, ${result.skipped} تخطي`);
+        } else if (dataArray && Array.isArray(dataArray)) {
+            console.log(`⚠️ جدول "${table}": فارغ (0 عنصر)`);
         }
     }
 
-    console.log('Import merge summary', { totalAdded, totalUpdated, totalSkipped });
+    console.log('📊 ملخص الاستيراد:', { tablesImported, totalAdded, totalUpdated, totalSkipped });
 
     // 4. Persistence of Meta & Settings
     const settings = processedData.settings || processedData.edu_master_settings || processedData.edu_settings;
@@ -750,7 +1012,13 @@ async function hydrateDatabase(dataBlob) {
     if (processedData.activeGroup) localStorage.setItem('edu_active_group', processedData.activeGroup);
     if (processedData.dailyTreasuryLastArchiveDate) localStorage.setItem('dailyTreasuryLastArchiveDate', processedData.dailyTreasuryLastArchiveDate);
 
-    return (tablesImported > 0 || settings || grades || localSnapshot);
+    // نعتبر الاستيراد ناجحًا إذا:
+    //   1. تم استيراد أي جداول  —أو—
+    //   2. وُجدت بيانات settings / grades / localStorageSnapshot  —أو—
+    //   3. كان processedData كائنًا صحيحًا (الملف قُرئ بنجاح حتى لو كانت الجداول فارغة)
+    const validDataFound = (tablesImported > 0 || !!settings || !!grades || !!localSnapshot ||
+        (processedData && typeof processedData === 'object' && Object.keys(processedData).length > 0));
+    return validDataFound;
 }
 
 async function loadDataFromFile() {
@@ -939,18 +1207,26 @@ function syncUIWithContext() {
 }
 
 async function selectGrade(gradeId) {
+    // ── عزل: مسح السياق القديم ───────────────────────────────
+    SessionManager.syncGlobals();   // التنقل بين الصفوف لا يلغي جلسة المجموعة القديمة
+    currentGroupId = null;
+    activePortalGroupId  = null;
+    activePortalGroupIds = [];
+    localStorage.removeItem('edu_active_group');
+
     const sid = String(gradeId);
     const sysCode = gradeIdToSystemCode(sid);
     localStorage.setItem('edu_active_grade', sysCode);
     currentGrade = sysCode;
     await db.load();
+    SessionManager.syncGlobals();
+    _syncSessionUI();
 
     syncUIWithContext();
 
     // Close any previous overlays
     document.getElementById('grade-selection-overlay').style.display = 'none';
 
-    // Instead of the blue group selection, use the Portal's modern group selection
     enterPortalMode();
     showPortalStep('group', sid);
     updateExperienceSummary();
@@ -967,7 +1243,7 @@ function renderGroupSelection(gradeId) {
     const gradeGroups = db.groups.filter(g => String(g.grade) === gradeIdToSystemCode(String(gradeId)));
 
     let html = `
-        <div class="grade-card-modern fade-in" onclick="openAddGroupModal()" style="--accent-color: var(--primary); background: rgba(255,255,255,0.05); border: 2px dashed rgba(255,255,255,0.2);">
+        <div class="grade-card-modern fade-in" onclick="toggleModal('group-modal', true)" style="--accent-color: var(--primary); background: rgba(255,255,255,0.05); border: 2px dashed rgba(255,255,255,0.2);">
             <div class="card-icon-modern" style="background: rgba(255,255,255,0.1);"><i class="fas fa-plus"></i></div>
             <h2>مجموعة جديدة</h2>
             <p>تعريف كود وموعد حصة جديد</p>
@@ -988,8 +1264,17 @@ function renderGroupSelection(gradeId) {
 }
 
 function enterGroup(groupId) {
-    localStorage.setItem('edu_active_group', groupId);
-    currentGroupId = groupId;
+    // ── عزل: ضبط الـ context للمجموعة الجديدة ────────────────
+    localStorage.setItem('edu_active_group', String(groupId));
+    currentGroupId = String(groupId);
+
+    // ── مزامنة الـ globals مع جلسة المجموعة الجديدة ───────────
+    // لو المجموعة الجديدة عندها جلسة محفوظة → تُستعاد
+    // لو ما عندهاش → الـ globals بتتصفر تلقائياً
+    SessionManager.syncGlobals();
+
+    // ── إعادة ضبط الـ UI للجلسة الجديدة ─────────────────────
+    _syncSessionUI();
 
     syncUIWithContext();
 
@@ -997,14 +1282,51 @@ function enterGroup(groupId) {
     document.getElementById('group-selection-overlay').style.display = 'none';
 
     showSection('dashboard');
-    const groupObj = db.groups.find(g => g.id == groupId);
+    const groupObj = db.groups.find(g => String(g.id) === String(groupId));
     const label = (gradesList.find(g => g.id == currentGrade) || {}).name || '';
     showNotification(`تم الدخول إلى: ${label} (${groupObj ? groupObj.name : ''})`);
 
-    // Initial data refresh for the selected context
     updateDashboardStats();
     updateExperienceSummary();
 }
+
+// ── مزامنة أزرار التشفير مع حالة جلسة المجموعة الحالية ─────────
+function _syncSessionUI() {
+    const active = SessionManager.isActive();
+    const paused = SessionManager.isPaused();
+
+    const startBtn  = document.getElementById('start-session-btn');
+    const jointBtn  = document.getElementById('start-joint-session-btn');
+    const pauseBtn  = document.getElementById('pause-session-btn');
+    const resumeBtn = document.getElementById('resume-session-btn');
+    const endBtn    = document.getElementById('end-session-btn');
+    const badge     = document.getElementById('session-status-badge');
+    const container = document.getElementById('current-session-container');
+
+    if (!startBtn) return; // قسم الحضور مش مفتوح
+
+    if (!active) {
+        // لا توجد جلسة → وضع البداية
+        startBtn.style.display  = 'inline-flex';
+        if (jointBtn) jointBtn.style.display = 'inline-flex';
+        pauseBtn.style.display  = 'none';
+        resumeBtn.style.display = 'none';
+        endBtn.style.display    = 'none';
+        if (badge)     badge.style.display     = 'none';
+        if (container) container.style.display = 'none';
+    } else {
+        // جلسة نشطة → وضع التشفير
+        startBtn.style.display  = 'none';
+        if (jointBtn) jointBtn.style.display = 'none';
+        pauseBtn.style.display  = paused ? 'none' : 'inline-flex';
+        resumeBtn.style.display = paused ? 'inline-flex' : 'none';
+        endBtn.style.display    = 'inline-flex';
+        if (badge)     badge.style.display     = 'block';
+        if (container) container.style.display = 'block';
+        renderSessionTable();
+    }
+}
+window._syncSessionUI = _syncSessionUI;
 
 function showGradeSelection() {
     enterPortalMode();
@@ -1082,9 +1404,12 @@ async function deleteGrade(id) {
         for (const s of gradeStudents) {
             await StorageEngine.delete('students', s.id);
         }
+        const gradeGroups = db.groups.filter(g => String(g.grade) === String(id));
+        for (const g of gradeGroups) {
+            await StorageEngine.delete('groups', g.id);
+        }
         db.students = db.students.filter(s => String(s.grade) !== String(id));
         db.groups = db.groups.filter(g => String(g.grade) !== String(id));
-        await StorageEngine.clearAndSave('groups', db.groups);
         showNotification(`تم حذف السنة الدراسية وكافة بياناتها بنجاح`, 'success');
     } catch (e) {
         console.error('Error cleaning grade data', e);
@@ -1111,8 +1436,146 @@ let studentListPage = 0;
 const studentListPageSize = 50;
 
 // --- Lesson Coding Session State ---
-let isLessonCodingActive = false;
-let isLessonCodingPaused = false;
+// ══════════════════════════════════════════════════════════════════
+//  SESSION MANAGER — عزل كامل لجلسة التشفير لكل مجموعة
+//  المفتاح: grade + "_" + groupId  (مثال: "3_42", "prep1_17")
+//  كل مجموعة عندها بيانات مستقلة تماماً لا تشاركها أي مجموعة.
+// ══════════════════════════════════════════════════════════════════
+const SessionManager = {
+    _store: {},  // { "grade_gid": { isActive, isPaused, attendance, grade, groupId } }
+    _storageKey: 'edu_lesson_coding_sessions',
+
+    _load() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(this._storageKey) || '{}');
+            this._store = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+        } catch (e) {
+            console.warn('Unable to load lesson coding sessions', e);
+            this._store = {};
+        }
+    },
+
+    _save() {
+        try {
+            const activeStore = {};
+            Object.entries(this._store).forEach(([key, session]) => {
+                if (session && session.isActive) activeStore[key] = session;
+            });
+            localStorage.setItem(this._storageKey, JSON.stringify(activeStore));
+        } catch (e) {
+            console.warn('Unable to save lesson coding sessions', e);
+        }
+    },
+
+    _key(grade, gid) {
+        return `${grade || '_'}_${gid || '_'}`;
+    },
+
+    // ── جلب جلسة محددة أو إنشاء فارغة ────────────────────────
+    _get(grade, gid) {
+        const k = this._key(grade, gid);
+        if (!this._store[k]) {
+            this._store[k] = { isActive: false, isPaused: false, attendance: [], grade, groupId: gid };
+        }
+        return this._store[k];
+    },
+
+    // ── جلسة المجموعة الحالية ─────────────────────────────────
+    current() { return this._get(currentGrade, currentGroupId); },
+
+    // ── getters مباشرة لتقصير الكود ───────────────────────────
+    isActive()   { return this.current().isActive;   },
+    isPaused()   { return this.current().isPaused;   },
+    attendance() { return this.current().attendance; },
+
+    // ── بدء جلسة جديدة — يمسح القديمة أولاً ─────────────────
+    start() {
+        const k = this._key(currentGrade, currentGroupId);
+        this._store[k] = {
+            isActive:   true,
+            isPaused:   false,
+            attendance: [],
+            grade:      String(currentGrade),
+            groupId:    String(currentGroupId),
+        };
+        // مزامنة المتغيرات العامة للكود القديم
+        isLessonCodingActive     = true;
+        isLessonCodingPaused     = false;
+        currentSessionAttendance = [];
+        this._save();
+    },
+
+    // ── إيقاف مؤقت ───────────────────────────────────────────
+    pause() {
+        this.current().isPaused = true;
+        isLessonCodingPaused    = true;
+        this._save();
+    },
+
+    // ── استئناف ──────────────────────────────────────────────
+    resume() {
+        this.current().isPaused = false;
+        isLessonCodingPaused    = false;
+        this._save();
+    },
+
+    // ── إنهاء وحذف جلسة المجموعة الحالية ────────────────────
+    end() {
+        const k = this._key(currentGrade, currentGroupId);
+        delete this._store[k];
+        isLessonCodingActive     = false;
+        isLessonCodingPaused     = false;
+        currentSessionAttendance = [];
+        this._save();
+    },
+
+    // ── إضافة طالب (مع تحقق مزدوج grade + group) ────────────
+    addStudent(studentObj) {
+        const s = this.current();
+        if (!s.isActive) return false;
+        if (String(studentObj.grade)   !== String(s.grade)  ||
+            String(studentObj.groupId) !== String(s.groupId)) return false;
+        if (s.attendance.some(x => x.id === studentObj.id)) return false;
+        s.attendance.push(studentObj);
+        // مزامنة الـ global
+        currentSessionAttendance = s.attendance;
+        this._save();
+        return true;
+    },
+
+    // ── حذف طالب ─────────────────────────────────────────────
+    removeStudent(studentId) {
+        const s = this.current();
+        s.attendance = s.attendance.filter(x => x.id !== studentId);
+        currentSessionAttendance = s.attendance;
+        this._save();
+    },
+
+    // ── مسح جلسة المجموعة الحالية فقط (عند التبديل) ─────────
+    resetCurrent() {
+        const k = this._key(currentGrade, currentGroupId);
+        delete this._store[k];
+        isLessonCodingActive     = false;
+        isLessonCodingPaused     = false;
+        currentSessionAttendance = [];
+        this._save();
+    },
+
+    // ── مزامنة الـ globals مع الجلسة الحالية ─────────────────
+    //    تُستدعى عند الانتقال للمجموعة (لو فيها جلسة محفوظة)
+    syncGlobals() {
+        const s = this.current();
+        isLessonCodingActive     = s.isActive;
+        isLessonCodingPaused     = s.isPaused;
+        currentSessionAttendance = s.attendance;
+    },
+};
+SessionManager._load();
+window.SessionManager = SessionManager;
+
+// ── Global state vars (يتم مزامنتها مع SessionManager) ──────────
+let isLessonCodingActive     = false;
+let isLessonCodingPaused     = false;
 let currentSessionAttendance = [];
 const waTemplates = JSON.parse(localStorage.getItem('edu_wa_templates')) || {
     welcome: "أهلاً بك يا *[[name]]*! 👋 تم تسجيل حضورك بنجاح. نقاطك الحالية: [[points]] 💎",
@@ -1122,8 +1585,15 @@ const waTemplates = JSON.parse(localStorage.getItem('edu_wa_templates')) || {
 
 // --- 1. Global Navigation ---
 function showSection(sectionId, btnEl) {
-    // Password protection for sensitive financial sections
-    if (sectionId === 'daily-treasury' || sectionId === 'payments' || sectionId === 'receipts') {
+    // ─── RBAC Check ──────────────────────────────────────────
+    if (!RBAC.canViewSection(sectionId)) {
+        showNotification('⛔ ليس لديك صلاحية الوصول لهذا القسم.', 'error');
+        RBAC.log('access_denied', sectionId);
+        return;
+    }
+
+    // Password protection for sensitive financial sections (admin only)
+    if (RBAC.isAdmin() && (sectionId === 'daily-treasury' || sectionId === 'payments' || sectionId === 'receipts')) {
         const pass = prompt("يرجى إدخال كلمة المرور للوصول إلى الخزينة والمالية:");
         const correct = (db._settings.globalPasswords && db._settings.globalPasswords.finance) || '4321';
         if (pass !== correct) {
@@ -1142,7 +1612,8 @@ function showSection(sectionId, btnEl) {
         'whatsapp-section', 'fast-grading-section', 'certificates-section',
         'groups-section', 'group-detail-section', 'idcards-section',
         'daily-treasury-section', 'shifts-section', 'settings-section',
-        'platform-codes-section', 'receipts-section', 'platform-activation-section'
+        'platform-codes-section', 'receipts-section', 'platform-activation-section',
+        'employee-platform-sync-section'
     ];
     sections.forEach(id => {
         const el = document.getElementById(id);
@@ -1164,7 +1635,8 @@ function showSection(sectionId, btnEl) {
         'certificates': 'الشهادات', 'hall': 'لوحة الشرف',
         'idcards': 'طباعة الأكواد', 'daily-treasury': 'الخزنة اليومية (عهدة السكرتارية)',
         'shifts': 'إدارة شفتات الموظفين', 'platform-codes': 'أكواد المنصة',
-        'receipts': 'وصولات الدفع', 'platform-activation': 'تفعيل كورسات المنصة'
+        'receipts': 'وصولات الدفع', 'platform-activation': 'تفعيل كورسات المنصة',
+        'employee-platform-sync': 'مزامنة المنصة التعليمية'
     };
     document.getElementById('page-title').innerText = titles[sectionId] || 'نظام إدارة الدروس';
 
@@ -1172,12 +1644,19 @@ function showSection(sectionId, btnEl) {
 
     // Special initializers
     if (sectionId === 'attendance') {
+        // ── مزامنة الـ UI مع جلسة المجموعة الحالية ───────────────
+        // لو المجموعة عندها جلسة نشطة → تظهر في وضع التشفير
+        // لو ما عندهاش → تظهر أزرار البداية
+        SessionManager.syncGlobals();
+        _syncSessionUI();
+
         startQRScanner();
         renderQuickAttendance();
+        renderSessionTable();
         const today = new Date().toISOString().split('T')[0];
         const datePicker = document.getElementById('history-date-picker');
         if (datePicker) datePicker.value = today;
-        toggleAttendanceView('scanner'); // Default to scanner
+        toggleAttendanceView('scanner');
         initHistoryGroups();
     }
     if (sectionId === 'students') { initFilters(); renderStudents(); }
@@ -1501,7 +1980,8 @@ async function handleStudentSubmit() {
             if (!db.settings.isMonthlyActive) {
                 showNotification('تنبيه: تم إضافة الطالب لكن لم يتم تسجيل حضوره لعدم تفعيل الاشتراك من الخزينة', 'warning');
             } else {
-                currentSessionAttendance.unshift({ ...student, scanTime: new Date().toISOString() });
+                SessionManager.addStudent({ ...student, scanTime: new Date().toISOString() });
+                currentSessionAttendance = SessionManager.attendance();
                 renderSessionTable();
                 const att = {
                     id: Date.now() + 5,
@@ -1628,61 +2108,16 @@ async function renderStudents() {
     }
 }
 
-// يُستخدم لتتبّع إن كنا في وضع "تعديل" مجموعة موجودة أو "إضافة" مجموعة جديدة
-let editingGroupId = null;
-
-function openAddGroupModal() {
-    editingGroupId = null;
-    document.getElementById('group-modal-title').innerText = 'بيانات المجموعة الجديدة';
-    document.getElementById('group-name').value = '';
-    document.getElementById('group-time').value = '';
-    document.getElementById('group-save-btn').innerText = 'حفظ المجموعة';
-    toggleModal('group-modal', true);
-}
-
-function editGroup(id) {
-    const group = db.groups.find(g => String(g.id) === String(id));
-    if (!group) return showNotification('تعذّر العثور على المجموعة', 'error');
-
-    editingGroupId = id;
-    document.getElementById('group-modal-title').innerText = 'تعديل بيانات المجموعة';
-    document.getElementById('group-name').value = group.name;
-    document.getElementById('group-time').value = group.time;
-    document.getElementById('group-save-btn').innerText = 'حفظ التعديلات';
-    toggleModal('group-modal', true);
-}
-
 function handleAddGroup() {
-    const name = document.getElementById('group-name').value.trim();
-    const time = document.getElementById('group-time').value.trim();
+    const name = document.getElementById('group-name').value;
+    const time = document.getElementById('group-time').value;
     if (!name || !time) return showNotification('يرجى ملء كافة البيانات', 'error');
 
-    if (editingGroupId !== null) {
-        // ─── وضع التعديل ───────────────────────────────────────
-        const group = db.groups.find(g => String(g.id) === String(editingGroupId));
-        if (!group) {
-            showNotification('تعذّر العثور على المجموعة لتعديلها', 'error');
-            editingGroupId = null;
-            return;
-        }
-        group.name = name;
-        group.time = time;
-        db.save('groups');
-
-        editingGroupId = null;
-        finishGroupModalFlow('✅ تم تعديل المجموعة بنجاح');
-        return;
-    }
-
-    // ─── وضع الإضافة ───────────────────────────────────────────
+    // Create group
     const newGroup = { id: Date.now(), name, time, grade: currentGrade };
     db.groups.push(newGroup);
-    db.save('groups');
+    db.save();
 
-    finishGroupModalFlow('✅ تم إضافة المجموعة بنجاح');
-}
-
-function finishGroupModalFlow(message) {
     // UI Updates
     renderGroups();
 
@@ -1704,7 +2139,7 @@ function finishGroupModalFlow(message) {
     document.getElementById('group-name').value = '';
     document.getElementById('group-time').value = '';
 
-    showNotification(message);
+    showNotification('✅ تم إضافة المجموعة بنجاح');
 }
 
 function refreshGroupContexts() {
@@ -1751,10 +2186,7 @@ function renderGroups() {
                     <button class="btn btn-primary" style="padding: 5px 15px; background: var(--accent);" onclick="viewGroupDetails(${g.id})">
                         <i class="fas fa-eye"></i> عرض المجموعة
                     </button>
-                    <button class="btn" style="color:var(--primary)" onclick="editGroup(${g.id})" title="تعديل المجموعة">
-                        <i class="fas fa-pen"></i>
-                    </button>
-                    <button class="btn" style="color:var(--danger)" onclick="deleteGroup(${g.id})" title="حذف المجموعة">
+                    <button class="btn" style="color:var(--danger)" onclick="deleteGroup(${g.id})">
                         <i class="fas fa-trash"></i>
                     </button>
 
@@ -1892,9 +2324,11 @@ async function removeStudentFromGroup(studentId) {
 }
 
 async function deleteGroup(id) {
+    if (!rbacGuardDelete('حذف المجموعة')) return;
     if (!confirm('سيتم حذف المجموعة نهائياً. هل أنت متأكد من الاستمرار؟')) return;
     db.groups = db.groups.filter(g => g.id != id);
-    await StorageEngine.clearAndSave('groups', db.groups);
+    await StorageEngine.delete('groups', id);
+    await db.save('groups');
     renderGroups();
     refreshGroupContexts(); // Update all dropdowns
 }
@@ -2071,9 +2505,9 @@ function removeStudentFromPresentToday(studentId) {
         a.status === 'present'
     ));
 
-    // 2. Remove from active session staging
-    currentSessionAttendance = currentSessionAttendance.filter(s => s.id !== studentId);
-    db.currentSessionAttendance = currentSessionAttendance;
+    // 2. Remove from active session via SessionManager
+    SessionManager.removeStudent(studentId);
+    currentSessionAttendance = SessionManager.attendance();
 
     db.save();
 
@@ -2517,7 +2951,7 @@ async function renderPortalGroups(gradeId) {
 
     // Add group at the end
     html += `
-        <div class="grade-card-modern fade-in" onclick="openAddGroupModal()" style="--accent-color: var(--secondary); border: 2px dashed rgba(0,0,0,0.1); background: #f8fafc; color: var(--text-main); height: 260px; width: 220px; cursor: pointer;">
+        <div class="grade-card-modern fade-in" onclick="toggleModal('group-modal', true)" style="--accent-color: var(--secondary); border: 2px dashed rgba(0,0,0,0.1); background: #f8fafc; color: var(--text-main); height: 260px; width: 220px; cursor: pointer;">
             <div class="card-icon-modern" style="background: var(--bg-light); color: var(--secondary);"><i class="fas fa-plus"></i></div>
             <h2 style="font-size: 1.4rem;">مجموعة جديدة</h2>
             <p style="font-size: 0.85rem;">تعريف وقت حصة جديد</p>
@@ -2859,8 +3293,58 @@ function renderDailyTreasury() {
 }
 
 function showDailyTreasuryReport() {
-    renderDailyTreasury(); // Update data before showing
+    renderDailyTreasury(); // يُحدّث شاشة "الخزنة اليومية" الكاملة لو كانت مفتوحة
+    renderQuickDailyTreasuryModal(); // يُحدّث بيانات المودال السريع نفسه
     toggleModal('daily-treasury-modal', true);
+}
+
+/**
+ * يملأ مودال "عرض كشف تحصيل الخزنة اليومي" السريع (المتاح من الرئيسية وشاشة
+ * المسح) ببيانات جلسة اليوم الحالية، مطابقة تماماً لما تعرضه شاشة الخزنة
+ * اليومية الكاملة (نفس العزل بالصف/المجموعة وحدود الجلسة).
+ */
+function renderQuickDailyTreasuryModal() {
+    const statsEl = document.getElementById('daily-treasury-stats');
+    const listEl = document.getElementById('daily-treasury-list');
+    if (!statsEl || !listEl) return;
+
+    const { todayPayments, todayExpenses, totalSub, totalMisc, totalExpenses } = _getTodaysTreasurySessionData();
+    const netTotal = totalSub + totalMisc - totalExpenses;
+
+    statsEl.innerHTML = `
+        <div class="card" style="padding:1rem; text-align:center; border-bottom:4px solid var(--accent); background:#f0fdf4;">
+            <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:6px;">اشتراكات</div>
+            <div style="font-size:1.4rem; font-weight:800; color:var(--accent);">${totalSub} <small>ج.م</small></div>
+        </div>
+        <div class="card" style="padding:1rem; text-align:center; border-bottom:4px solid #f59e0b; background:#fffbeb;">
+            <div style="font-size:0.8rem; color:var(--text-muted); margin-bottom:6px;">ملازم / أخرى</div>
+            <div style="font-size:1.4rem; font-weight:800; color:#f59e0b;">${totalMisc} <small>ج.م</small></div>
+        </div>
+        <div class="card" style="padding:1rem; text-align:center; background:var(--primary); color:#fff;">
+            <div style="font-size:0.8rem; opacity:0.9; margin-bottom:6px;">صافي العهدة</div>
+            <div style="font-size:1.4rem; font-weight:800;">${netTotal} <small>ج.م</small></div>
+        </div>
+    `;
+
+    const paymentRows = todayPayments.map(p => {
+        const student = db.students.find(s => s.id === p.studentId);
+        return `
+            <tr>
+                <td style="padding-right: 1rem;">${student ? student.name : 'طالب مجهول'}</td>
+                <td>${p.category}</td>
+                <td style="text-align:center; font-weight:700; color:var(--accent);">${p.amount} ج.م</td>
+            </tr>`;
+    }).join('');
+
+    const expenseRows = todayExpenses.map(e => `
+        <tr style="background:#fff5f5;">
+            <td style="padding-right: 1rem; color:var(--danger);">↳ ${e.title}</td>
+            <td style="color:var(--text-muted);">مصروف</td>
+            <td style="text-align:center; font-weight:700; color:var(--danger);">-${e.amount} ج.م</td>
+        </tr>`).join('');
+
+    listEl.innerHTML = (paymentRows + expenseRows) ||
+        '<tr><td colspan="3" style="text-align:center; padding:2rem; color:var(--text-muted);">لا توجد تحصيلات في هذه الجلسة حتى الآن</td></tr>';
 }
 
 function manualResetDailyTreasury() {
@@ -2918,9 +3402,22 @@ function manualResetDailyTreasury() {
 }
 
 function autoArchiveDailyTreasury() {
-    const lastDateStr = db.dailyTreasuryLastArchiveDate || localStorage.getItem('dt_last_archive_date');
     const todayStr = new Date().toLocaleDateString('en-CA');
+    const nowHour  = new Date().getHours();
 
+    // ── ساعة التصفير: من الإعدادات أو افتراضي 0 (منتصف الليل) ──
+    const archiveHour = parseInt(
+        (db._settings && db._settings.treasuryArchiveHour != null)
+            ? db._settings.treasuryArchiveHour
+            : (localStorage.getItem('treasuryArchiveHour') || '0'),
+        10
+    );
+
+    const lastDateStr = db.dailyTreasuryLastArchiveDate
+        || localStorage.getItem('dt_last_archive_date')
+        || localStorage.getItem('dailyTreasuryLastArchiveDate');
+
+    // ── أول تشغيل: ابدأ من اليوم ──
     if (!lastDateStr) {
         db.dailyTreasuryLastArchiveDate = todayStr;
         localStorage.setItem('dt_last_archive_date', todayStr);
@@ -2928,83 +3425,148 @@ function autoArchiveDailyTreasury() {
         return;
     }
 
-    if (lastDateStr === todayStr) return;
+    // ── حساب تاريخ "أمس الأرشيفي" بحسب ساعة التصفير ──
+    // إذا لم نبلغ ساعة التصفير بعد اليوم، فالفترة الحالية لا تزال "اليوم"
+    // وإذا بلغناها، يجب أرشفة ما حدث قبل ساعة التصفير من اليوم
+    let archivedAny = false;
 
+    // ── أرشفة الأيام السابقة (من آخر أرشفة حتى أمس) ──
     let iterateDate = new Date(lastDateStr);
     iterateDate.setDate(iterateDate.getDate() + 1);
     const todayDate = new Date(todayStr);
-    let archivedAny = false;
 
     while (iterateDate < todayDate) {
         const currentIterDateStr = iterateDate.toLocaleDateString('en-CA');
-        const dayPayments = db.payments.filter(p => {
-            const pDate = new Date(p.date).toLocaleDateString('en-CA');
-            return pDate === currentIterDateStr;
-        });
-
-        // Find all unique (grade, group) combinations in this day's payments
-        const groupPairs = [];
-        dayPayments.forEach(p => {
-            const s = db.students.find(x => x.id === p.studentId);
-            if (s) {
-                const pairKey = `${s.grade}_${s.groupId}`;
-                if (!groupPairs.includes(pairKey)) groupPairs.push(pairKey);
-            }
-        });
-
-        groupPairs.forEach(pairKey => {
-            const [gId, grpId] = pairKey.split('_');
-            const groupPayments = dayPayments.filter(p => {
-                const s = db.students.find(x => x.id === p.studentId);
-                return s && String(s.grade) === String(gId) && String(s.groupId) === String(grpId);
-            });
-
-            if (groupPayments.length > 0) {
-                let totalSub = 0, totalMisc = 0;
-                groupPayments.forEach(p => {
-                    if (p.category === 'اشتراك شهري') totalSub += p.amount;
-                    else totalMisc += p.amount;
-                });
-
-                const archiveEntry = {
-                    id: Date.now() + Math.random(),
-                    date: currentIterDateStr,
-                    grade: gId,
-                    groupId: grpId,
-                    totalSub,
-                    totalMisc,
-                    total: totalSub + totalMisc,
-                    payments: groupPayments.map(p => {
-                        const s = db.students.find(x => x.id === p.studentId);
-                        return {
-                            studentName: s ? s.name : 'طالب مجهول',
-                            category: p.category,
-                            amount: p.amount,
-                            time: new Date(p.date).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
-                        };
-                    })
-                };
-
-                if (!db.dailyTreasuryArchives) db.dailyTreasuryArchives = [];
-                // Avoid duplicate archive for same date/grade/group
-                const existingIdx = db.dailyTreasuryArchives.findIndex(a => a.date === currentIterDateStr && a.grade == gId && a.groupId == grpId);
-                if (existingIdx !== -1) db.dailyTreasuryArchives.splice(existingIdx, 1);
-                db.dailyTreasuryArchives.push(archiveEntry);
-                archivedAny = true;
-            }
-        });
+        _archiveDateTreasury(currentIterDateStr);
+        archivedAny = true;
         iterateDate.setDate(iterateDate.getDate() + 1);
+    }
+
+    // ── أرشفة اليوم الحالي إذا وصلنا أو تجاوزنا ساعة التصفير ──
+    if (nowHour >= archiveHour && lastDateStr !== todayStr) {
+        _archiveDateTreasury(todayStr);
+        archivedAny = true;
     }
 
     db.dailyTreasuryLastArchiveDate = todayStr;
     localStorage.setItem('dt_last_archive_date', todayStr);
+    localStorage.setItem('dailyTreasuryLastArchiveDate', todayStr);
     db.save();
 
-    // Refresh Treasury UI if open to show the "reset" (0.00) state
-    if (document.getElementById('daily-treasury-modal')?.style.display === 'block') {
+    if (archivedAny && document.getElementById('daily-treasury-modal')?.style.display === 'block') {
         renderDailyTreasury();
     }
 }
+
+/**
+ * يؤرشف عهدة تاريخ محدد (يُستدعى من autoArchiveDailyTreasury والزر اليدوي).
+ * @param {string} dateStr  - بصيغة en-CA مثل "2026-06-27"
+ */
+function _archiveDateTreasury(dateStr) {
+    const dayPayments = db.payments.filter(p => {
+        const pDate = new Date(p.date).toLocaleDateString('en-CA');
+        return pDate === dateStr;
+    });
+    const dayExpenses = db.expenses.filter(e => {
+        const eDate = new Date(e.date || e.id).toLocaleDateString('en-CA');
+        return eDate === dateStr;
+    });
+
+    // ── تجميع الأزواج (صف + مجموعة) الموجودة في هذا اليوم ──
+    const pairKeys = new Set();
+    dayPayments.forEach(p => {
+        const s = db.students.find(x => x.id === p.studentId);
+        if (s) pairKeys.add(`${s.grade}||${s.groupId}`);
+    });
+    dayExpenses.forEach(e => {
+        if (e.grade || e.groupId) pairKeys.add(`${e.grade || currentGrade}||${e.groupId || currentGroupId}`);
+    });
+
+    if (pairKeys.size === 0) return; // لا يوجد شيء لأرشفته
+
+    if (!db.dailyTreasuryArchives) db.dailyTreasuryArchives = [];
+
+    const archivedPaymentIds = [];
+    const archivedExpenseIds = [];
+
+    pairKeys.forEach(pairKey => {
+        const [gId, grpId] = pairKey.split('||');
+
+        const groupPayments = dayPayments.filter(p => {
+            const s = db.students.find(x => x.id === p.studentId);
+            return s && String(s.grade) === String(gId) && String(s.groupId) === String(grpId);
+        });
+        const groupExpenses = dayExpenses.filter(e =>
+            String(e.grade || currentGrade) === String(gId) &&
+            String(e.groupId || currentGroupId) === String(grpId)
+        );
+
+        // 🔧 تسجيل معرفات العناصر المؤرشفة لحذفها لاحقاً
+        groupPayments.forEach(p => archivedPaymentIds.push(p.id));
+        groupExpenses.forEach(e => archivedExpenseIds.push(e.id));
+
+        let totalSub = 0, totalMisc = 0;
+        groupPayments.forEach(p => {
+            if (p.category === 'اشتراك شهري') totalSub += p.amount;
+            else totalMisc += p.amount;
+        });
+        const totalExp = groupExpenses.reduce((s, e) => s + e.amount, 0);
+
+        const archiveEntry = {
+            id: Date.now() + Math.random(),
+            date: dateStr,
+            grade: gId,
+            groupId: grpId,
+            totalSub,
+            totalMisc,
+            totalExp,
+            total: totalSub + totalMisc,
+            payments: groupPayments.map(p => {
+                const s = db.students.find(x => x.id === p.studentId);
+                return {
+                    studentName: s ? s.name : 'طالب مجهول',
+                    category: p.category,
+                    amount: p.amount,
+                    time: new Date(p.date).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+                };
+            }),
+            expenses: groupExpenses.map(e => ({
+                description: e.description || e.name || 'مصروف',
+                amount: e.amount,
+                time: new Date(e.date || e.id).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
+            }))
+        };
+
+        // تجنّب التكرار: استبدال أي أرشيف موجود لنفس اليوم/الصف/المجموعة
+        const existingIdx = db.dailyTreasuryArchives.findIndex(
+            a => a.date === dateStr && String(a.grade) === String(gId) && String(a.groupId) === String(grpId)
+        );
+        if (existingIdx !== -1) db.dailyTreasuryArchives.splice(existingIdx, 1);
+        db.dailyTreasuryArchives.push(archiveEntry);
+    });
+
+    // 🔧 الإصلاح الحاسم: حذف المدفوعات والمصروفات المؤرشفة من قاعدة البيانات
+    // بعد نقل البيانات إلى الأرشيف بنجاح، يجب حذفها من الجداول النشطة
+    console.log(`[_archiveDateTreasury] أرشفة ${archivedPaymentIds.length} مدفوعات و ${archivedExpenseIds.length} مصروفات من تاريخ ${dateStr}`);
+    
+    if (archivedPaymentIds.length > 0) {
+        db.payments = db.payments.filter(p => !archivedPaymentIds.includes(p.id));
+        console.log(`✅ تم حذف ${archivedPaymentIds.length} مدفوعات من العهدة الحالية`);
+    }
+    
+    if (archivedExpenseIds.length > 0) {
+        db.expenses = db.expenses.filter(e => !archivedExpenseIds.includes(e.id));
+        console.log(`✅ تم حذف ${archivedExpenseIds.length} مصروفات من العهدة الحالية`);
+    }
+
+    // ⭐ حفظ التغييرات فوراً في IndexedDB
+    Promise.all([
+        StorageEngine.save('payments', db.payments),
+        StorageEngine.save('expenses', db.expenses),
+        StorageEngine.save('dailyTreasuryArchives', db.dailyTreasuryArchives)
+    ]).catch(err => console.error('[_archiveDateTreasury] خطأ في الحفظ:', err));
+}
+
 
 function renderDailyTreasuryArchives() {
     const list = document.getElementById('dt-archive-list');
@@ -3219,7 +3781,15 @@ function renderQuickAttendance() {
     const list = document.getElementById('quick-attendance-list');
     if (!list) return;
 
-    const groupStudents = db.students.filter(s => s.grade == currentGrade && s.groupId == currentGroupId);
+    // ── guard + strict double filter ─────────────────────────────
+    if (!currentGrade || !currentGroupId) {
+        list.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:2rem; color:var(--text-muted);">يرجى اختيار صف ومجموعة أولاً</td></tr>';
+        return;
+    }
+    const groupStudents = db.students.filter(s =>
+        String(s.grade)   === String(currentGrade) &&
+        String(s.groupId) === String(currentGroupId)
+    );
     const groupStudentIds = groupStudents.map(s => s.id);
 
     const presentToday = db.attendance.filter(a => {
@@ -4574,10 +5144,15 @@ function processScan(token) {
         sessionGroupIdForRecord = rawSessionId;
     }
 
+    // ── عزل صارم: رفض قاطع للطالب من مجموعة مختلفة ────────────
     if (!isGroupMatched) {
-        const studentGroupObj = db.groups.find(g => g.id == student.groupId);
+        const studentGroupObj = db.groups.find(g => String(g.id) === String(student.groupId));
         playSound('error');
-        showNotification(`⚠️ تنبيه: الطالب ${student.name} مقيد في مجموعة (${studentGroupObj ? studentGroupObj.name : 'أخرى'}) وليس في هذه الجلسة.`, 'warning');
+        showNotification(
+            `🛑 "${student.name}" مسجل في (${studentGroupObj ? studentGroupObj.name : 'مجموعة أخرى'}) — لا يمكن تسجيل حضوره هنا.`,
+            'error'
+        );
+        return; // إيقاف كامل
     }
 
     // 3. Success! Visual feedback for the teacher
@@ -4640,8 +5215,11 @@ function processScan(token) {
 
     showNotification(`تم رصد حضور: ${student.name} ✅`, 'success');
 
-    currentSessionAttendance.unshift({ ...student, scanTime: new Date().toISOString() });
-    db.currentSessionAttendance = currentSessionAttendance;
+    // ── إضافة للجلسة عبر SessionManager (مع double-guard تلقائي) ─
+    const studentEntry = { ...student, scanTime: new Date().toISOString() };
+    SessionManager.addStudent(studentEntry);
+    // مزامنة الـ global بعد الإضافة
+    currentSessionAttendance = SessionManager.attendance();
     renderSessionTable();
 
     // --- 5. Mode Specific Logic ---
@@ -4933,7 +5511,8 @@ function recordQuickAction(studentId, action) {
                 s.points = (s.points || 0) + 5;
             }
 
-            currentSessionAttendance.unshift({ ...s, scanTime: new Date().toISOString() });
+            SessionManager.addStudent({ ...s, scanTime: new Date().toISOString() });
+            currentSessionAttendance = SessionManager.attendance();
             renderSessionTable();
             showNotification(`تم تسجيل حضور: ${s.name} ✅`, 'success');
 
@@ -5208,12 +5787,18 @@ document.addEventListener('keydown', function (e) {
 });
 // --- Lesson Coding Session Functions ---
 function startLessonCoding() {
-    isLessonCodingActive = true;
-    isLessonCodingPaused = false;
-    currentSessionAttendance = [];
+    // ── guard: لازم يكون فيه مجموعة وصف محددين ──────────────
+    if (!currentGroupId || !currentGrade) {
+        showNotification('⚠️ يرجى اختيار الصف والمجموعة أولاً قبل بدء التشفير', 'error');
+        return;
+    }
+
+    // ── بدء جلسة معزولة للمجموعة الحالية فقط ────────────────
+    SessionManager.start();
 
     document.getElementById('start-session-btn').style.display = 'none';
-    if (document.getElementById('start-joint-session-btn')) document.getElementById('start-joint-session-btn').style.display = 'none';
+    const jointBtn = document.getElementById('start-joint-session-btn');
+    if (jointBtn) jointBtn.style.display = 'none';
     document.getElementById('pause-session-btn').style.display = 'inline-flex';
     document.getElementById('resume-session-btn').style.display = 'none';
     document.getElementById('end-session-btn').style.display = 'inline-flex';
@@ -5225,7 +5810,7 @@ function startLessonCoding() {
 }
 
 function pauseLessonCoding() {
-    isLessonCodingPaused = true;
+    SessionManager.pause();
     document.getElementById('pause-session-btn').style.display = 'none';
     document.getElementById('resume-session-btn').style.display = 'inline-flex';
     document.getElementById('session-status-badge').innerHTML = `
@@ -5236,7 +5821,7 @@ function pauseLessonCoding() {
 }
 
 function resumeLessonCoding() {
-    isLessonCodingPaused = false;
+    SessionManager.resume();
     document.getElementById('pause-session-btn').style.display = 'inline-flex';
     document.getElementById('resume-session-btn').style.display = 'none';
     document.getElementById('session-status-badge').innerHTML = `
@@ -5251,16 +5836,20 @@ function renderSessionTable() {
     const count = document.getElementById('session-count');
     if (!list) return;
 
+    // ── اقرأ الحضور من SessionManager دائماً (مش من الـ global) ──
+    const sessionAtt = SessionManager.attendance();
+    currentSessionAttendance = sessionAtt; // مزامنة الـ global
+
     // Show Stats Grid if session active or list has items
     const statsGrid = document.getElementById('session-stats-grid');
-    if (statsGrid) statsGrid.style.display = currentSessionAttendance.length > 0 ? 'grid' : 'none';
+    if (statsGrid) statsGrid.style.display = sessionAtt.length > 0 ? 'grid' : 'none';
 
     // Calculate Stats
-    const total = currentSessionAttendance.length;
+    const total = sessionAtt.length;
     let paidCount = 0;
     let totalMoney = 0;
 
-    currentSessionAttendance.forEach(s => {
+    sessionAtt.forEach(s => {
         const hasPaid = db.payments.some(p =>
             p.studentId == s.id &&
             p.category === 'اشتراك شهري' &&
@@ -5278,7 +5867,7 @@ function renderSessionTable() {
     if (document.getElementById('stat-session-paid')) document.getElementById('stat-session-paid').innerText = paidCount;
     if (document.getElementById('stat-session-money')) document.getElementById('stat-session-money').innerHTML = `${totalMoney} <small>ج.م</small>`;
 
-    list.innerHTML = currentSessionAttendance.map((s, index) => `
+    list.innerHTML = sessionAtt.map((s, index) => `
         <tr class="fade-in">
             <td><strong>${s.name}</strong></td>
             <td>${new Date(s.scanTime).toLocaleTimeString('ar-EG')}</td>
@@ -5295,47 +5884,56 @@ function renderSessionTable() {
         </tr>
     `).join('') || '<tr><td colspan="3" style="text-align:center; padding:2rem;">لا يوجد طلاب في جلسة التشفير</td></tr>';
 
-    // --- NEW: Render Absence List for current context ---
+    // ── قائمة الغياب — عزل صارم بالـ grade + group ─────────────
     const absenceList = document.getElementById('session-absence-list');
     const absenceCount = document.getElementById('session-absence-count');
     if (absenceList) {
         const rawId = activePortalGroupId || currentGroupId;
-        let allowedGroupIds = [];
-        if (String(rawId).startsWith('joint:')) {
-            allowedGroupIds = rawId.split(':')[1].split(',');
+
+        // guard: لو مفيش grade أو group → قائمة فارغة
+        if (!rawId || !currentGrade) {
+            absenceList.innerHTML = '';
+            if (absenceCount) absenceCount.innerText = '0';
         } else {
-            allowedGroupIds = [String(rawId)];
+            let allowedGroupIds = [];
+            if (String(rawId).startsWith('joint:')) {
+                allowedGroupIds = rawId.split(':')[1].split(',');
+            } else {
+                allowedGroupIds = [String(rawId)];
+            }
+
+            // presentIds من SessionManager مباشرة
+            const presentIds = SessionManager.attendance().map(s => s.id);
+
+            // ── double-filter: grade صارم + group صارم ──────────
+            const absentees = db.students.filter(s =>
+                String(s.grade)   === String(currentGrade) &&
+                allowedGroupIds.includes(String(s.groupId)) &&
+                !presentIds.includes(s.id)
+            );
+
+            if (absenceCount) absenceCount.innerText = absentees.length;
+
+            absenceList.innerHTML = absentees.map(s => {
+                const group = db.groups.find(g => String(g.id) === String(s.groupId));
+                return `
+                    <tr>
+                        <td><strong>${s.name}</strong></td>
+                        <td>${group ? group.name : '---'}</td>
+                        <td style="text-align:center;">
+                            <div style="display:flex; gap:5px; justify-content:center;">
+                                <button class="btn" style="background:var(--bg-light); color:var(--accent); padding:5px 12px; font-size:0.8rem;" onclick="processScan('${s.qrCode}')">
+                                    <i class="fas fa-check"></i> تحضير يدوي
+                                </button>
+                                <button class="btn" style="background:rgba(37, 211, 102, 0.1); color:#25D366; padding:5px 12px; font-size:0.8rem;" title="إرسال إخطار غياب" onclick="sendAbsenceWhatsApp(${s.id})">
+                                    <i class="fab fa-whatsapp"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('') || '<tr><td colspan="3" style="text-align:center; padding:2rem; color:var(--accent);">تم حضور جميع طلاب المجموعة! 🎉</td></tr>';
         }
-
-        const presentIds = currentSessionAttendance.map(s => s.id);
-
-        const absentees = db.students.filter(s =>
-            String(s.grade) === String(currentGrade) &&
-            allowedGroupIds.includes(String(s.groupId)) &&
-            !presentIds.includes(s.id)
-        );
-
-        if (absenceCount) absenceCount.innerText = absentees.length;
-
-        absenceList.innerHTML = absentees.map(s => {
-            const group = db.groups.find(g => g.id == s.groupId);
-            return `
-                <tr>
-                    <td><strong>${s.name}</strong></td>
-                    <td>${group ? group.name : '---'}</td>
-                    <td style="text-align:center;">
-                        <div style="display:flex; gap:5px; justify-content:center;">
-                            <button class="btn" style="background:var(--bg-light); color:var(--accent); padding:5px 12px; font-size:0.8rem;" onclick="processScan('${s.qrCode}')">
-                                <i class="fas fa-check"></i> تحضير يدوي
-                            </button>
-                            <button class="btn" style="background:rgba(37, 211, 102, 0.1); color:#25D366; padding:5px 12px; font-size:0.8rem;" title="إرسال إخطار غياب" onclick="sendAbsenceWhatsApp(${s.id})">
-                                <i class="fab fa-whatsapp"></i>
-                            </button>
-                        </div>
-                    </td>
-                </tr>
-            `;
-        }).join('') || '<tr><td colspan="3" style="text-align:center; padding:2rem; color:var(--accent);">تم حضور جميع طلاب المجموعة! 🎉</td></tr>';
     }
 }
 
@@ -5387,6 +5985,8 @@ function printSessionAbsence() {
 
 function removeFromSession(index) {
     const student = currentSessionAttendance[index];
+    if (!student) return;
+
     if (student) {
         // Find and remove matching attendance today to stay in sync
         db.attendance = db.attendance.filter(a => !(
@@ -5396,7 +5996,8 @@ function removeFromSession(index) {
         ));
     }
 
-    currentSessionAttendance.splice(index, 1);
+    SessionManager.removeStudent(student.id);
+    currentSessionAttendance = SessionManager.attendance();
     db.currentSessionAttendance = currentSessionAttendance; // Persistent sync
     db.save();
 
@@ -5464,21 +6065,21 @@ function endLessonCoding() {
 
     db.save();
 
-    // Reset State
-    isLessonCodingActive = false;
-    isLessonCodingPaused = false;
-    currentSessionAttendance = [];
-    db.currentSessionAttendance = [];
-    activePortalGroupId = null; // Important: Clear joint session identifier
-    renderSessionTable(); // Refresh UI to show empty table
+    // ── إنهاء جلسة المجموعة الحالية فقط عبر SessionManager ──
+    SessionManager.end();
+    activePortalGroupId  = null;
+    activePortalGroupIds = [];
+    renderSessionTable();
 
     // UI Reset
     document.getElementById('start-session-btn').style.display = 'inline-flex';
-    if (document.getElementById('start-joint-session-btn')) document.getElementById('start-joint-session-btn').style.display = 'inline-flex';
+    const jb = document.getElementById('start-joint-session-btn');
+    if (jb) jb.style.display = 'inline-flex';
     document.getElementById('pause-session-btn').style.display = 'none';
     document.getElementById('resume-session-btn').style.display = 'none';
     document.getElementById('end-session-btn').style.display = 'none';
     document.getElementById('session-status-badge').style.display = 'none';
+    document.getElementById('current-session-container').style.display = 'none';
 
     renderQuickAttendance();
     updateDashboardStats();
@@ -5530,8 +6131,379 @@ function speakName(name) {
 }
 
 // --- Print Functions ---
+
+/**
+ * يجمع بيانات تحصيل اليوم لجلسة الخزنة الحالية فقط (نفس البيانات المعروضة
+ * في شاشة "الخزنة اليومية") — معزولة بالصف والمجموعة الحاليين + حدود
+ * الجلسة (بعد آخر تصفير للعهدة، إن وجد).
+ */
+function _getTodaysTreasurySessionData() {
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    const sessionResetTime = (db.settings.treasurySessionResetTime && db.settings.treasurySessionResetTime[todayStr]) || 0;
+
+    const todayPayments = db.payments.filter(p => {
+        const pDate = new Date(p.date).toLocaleDateString('en-CA');
+        if (pDate !== todayStr) return false;
+        const student = db.students.find(s => s.id === p.studentId);
+        if (!student || String(student.grade) !== String(currentGrade) || String(student.groupId) !== String(currentGroupId)) return false;
+        return p.id > sessionResetTime;
+    });
+
+    const todayExpenses = db.expenses.filter(e => {
+        const eDate = new Date(e.date || e.id).toLocaleDateString('en-CA');
+        if (eDate !== todayStr) return false;
+        if (String(e.grade || currentGrade) !== String(currentGrade) || String(e.groupId) !== String(currentGroupId)) return false;
+        return e.id > sessionResetTime;
+    });
+
+    let totalSub = 0, totalMisc = 0;
+    todayPayments.forEach(p => {
+        if (p.category === 'اشتراك شهري') totalSub += p.amount;
+        else totalMisc += p.amount;
+    });
+    const totalExpenses = todayExpenses.reduce((sum, e) => sum + e.amount, 0);
+
+    return { todayStr, todayPayments, todayExpenses, totalSub, totalMisc, totalExpenses };
+}
+
+/**
+ * يفتح نافذة معاينة/طباعة لكشف تحصيل اليوم (الخزنة اليومية) لنفس الصف
+ * والمجموعة المفتوحين حالياً — هذه هي الدالة التي يستدعيها زر
+ * "طباعة كشف التحصيل اليومي" في شاشة الخزنة اليومية.
+ */
+function showPrintDailyOptions() {
+    // ── نافذة اختيار نطاق الطباعة ──────────────────────────────────
+    // نُنشئ modal بسيطاً داخل الصفحة بدل confirm()
+    const existingModal = document.getElementById('print-daily-choice-modal');
+    if (existingModal) existingModal.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'print-daily-choice-modal';
+    modal.style.cssText = `
+        position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:99999;
+        display:flex; align-items:center; justify-content:center;
+    `;
+    modal.innerHTML = `
+        <div style="
+            background:#fff; border-radius:20px; padding:2rem 2.5rem; max-width:420px; width:90%;
+            box-shadow:0 24px 80px rgba(0,0,0,0.25); text-align:center; direction:rtl; font-family:'Cairo',sans-serif;
+        ">
+            <div style="font-size:2.2rem; margin-bottom:.5rem;">🖨️</div>
+            <h3 style="margin:0 0 .4rem; font-size:1.2rem; color:#1e293b; font-weight:900;">طباعة كشف التحصيل اليومي</h3>
+            <p style="color:#64748b; font-size:.9rem; margin-bottom:1.5rem;">اختر نطاق الطباعة:</p>
+            <div style="display:flex; flex-direction:column; gap:.85rem;">
+                <button id="print-choice-current" style="
+                    background:linear-gradient(135deg,#4f46e5,#7c3aed); color:#fff; border:none;
+                    border-radius:12px; padding:.85rem 1.2rem; font-size:1rem; font-weight:700;
+                    cursor:pointer; font-family:'Cairo',sans-serif; transition:opacity .2s;
+                " onmouseover="this.style.opacity='.88'" onmouseout="this.style.opacity='1'">
+                    <i class="fas fa-layer-group" style="margin-left:.5rem;"></i> المجموعة الحالية فقط
+                </button>
+                <button id="print-choice-all" style="
+                    background:linear-gradient(135deg,#0ea5e9,#0284c7); color:#fff; border:none;
+                    border-radius:12px; padding:.85rem 1.2rem; font-size:1rem; font-weight:700;
+                    cursor:pointer; font-family:'Cairo',sans-serif; transition:opacity .2s;
+                " onmouseover="this.style.opacity='.88'" onmouseout="this.style.opacity='1'">
+                    <i class="fas fa-print" style="margin-left:.5rem;"></i> جميع المجموعات
+                </button>
+                <button id="print-choice-cancel" style="
+                    background:#f1f5f9; color:#64748b; border:none; border-radius:12px;
+                    padding:.65rem 1rem; font-size:.9rem; cursor:pointer; font-family:'Cairo',sans-serif;
+                ">إلغاء</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+
+    document.getElementById('print-choice-cancel').onclick = () => modal.remove();
+    modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+
+    document.getElementById('print-choice-current').onclick = () => {
+        modal.remove();
+        _printDailyTreasuryCurrentGroup();
+    };
+    document.getElementById('print-choice-all').onclick = () => {
+        modal.remove();
+        _printDailyTreasuryAllGroups();
+    };
+}
+
+// ── طباعة كشف المجموعة الحالية فقط (الكود الأصلي) ──────────────────
+function _printDailyTreasuryCurrentGroup() {
+    const { todayStr, todayPayments, todayExpenses, totalSub, totalMisc, totalExpenses } = _getTodaysTreasurySessionData();
+    const netTotal = totalSub + totalMisc - totalExpenses;
+
+    const todayStrAr = new Date(todayStr).toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const groupObj = db.groups.find(g => String(g.id) === String(currentGroupId));
+    const gradeObj = (typeof gradesList !== 'undefined') ? gradesList.find(g => String(g.id) === String(currentGrade)) : null;
+    const profile = (typeof getProgramProfile === 'function') ? getProgramProfile() : { teacherName: 'المدير العام', centerName: 'نظام إدارة الدروس' };
+
+    const paymentsRows = todayPayments.map((p, i) => {
+        const student = db.students.find(s => s.id === p.studentId);
+        return `
+            <tr style="${i % 2 === 0 ? 'background:#fafafa;' : ''}">
+                <td style="padding:10px 14px; font-weight:700; color:#1e293b;">${student ? student.name : 'طالب مجهول'}</td>
+                <td style="padding:10px 14px; color:#64748b;">${p.category}</td>
+                <td style="padding:10px 14px; text-align:center; font-weight:800; color:#10b981;">${p.amount} ج.م</td>
+                <td style="padding:10px 14px; text-align:center; color:#94a3b8; font-size:0.82rem;">${new Date(p.date).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</td>
+            </tr>`;
+    }).join('');
+
+    const expensesRows = todayExpenses.map(e => `
+        <tr style="background:#fff5f5;">
+            <td style="padding:10px 14px; font-weight:700; color:#ef4444;">↳ ${e.title}</td>
+            <td style="padding:10px 14px; color:#94a3b8;">مصروف</td>
+            <td style="padding:10px 14px; text-align:center; font-weight:800; color:#ef4444;">-${e.amount} ج.م</td>
+            <td style="padding:10px 14px; text-align:center; color:#94a3b8;">—</td>
+        </tr>`).join('');
+
+    const emptyRow = (todayPayments.length === 0 && todayExpenses.length === 0)
+        ? '<tr><td colspan="4" style="text-align:center; padding:2rem; color:#94a3b8;">لا توجد تحصيلات في هذه الجلسة حتى الآن</td></tr>'
+        : '';
+
+    const printWindow = window.open('', '_blank', 'width=750,height=900');
+    if (!printWindow) {
+        showNotification('يرجى السماح بفتح النوافذ المنبثقة (Popups) لطباعة الكشف', 'error');
+        return;
+    }
+
+    printWindow.document.write(`<!DOCTYPE html>
+        <html dir="rtl" lang="ar">
+        <head>
+            <meta charset="UTF-8">
+            <title>كشف تحصيل اليوم - ${todayStrAr}</title>
+            <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+            <style>
+                * { margin:0; padding:0; box-sizing:border-box; }
+                body { font-family:'Cairo', sans-serif; direction:rtl; background:#fff; color:#1e293b; padding: 30px; }
+                .header { text-align:center; background:linear-gradient(135deg,#4f46e5,#7c3aed); color:#fff; padding: 1.6rem 2rem; border-radius: 16px; margin-bottom: 1.5rem; }
+                .header h1 { font-size: 1.6rem; font-weight: 900; }
+                .header p { margin-top: 4px; opacity: 0.9; font-size: 0.95rem; }
+                .summary { display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem; margin-bottom: 1.5rem; }
+                .summary-item { text-align:center; padding: 1rem; border-radius: 14px; border-bottom: 4px solid #cbd5e1; background:#f8fafc; }
+                .summary-item span { display:block; font-size: 0.8rem; color:#64748b; margin-bottom: 4px; }
+                .summary-item strong { font-size: 1.4rem; }
+                .net-box { margin-bottom: 1.5rem; background: linear-gradient(135deg,#4f46e5,#7c3aed); border-radius: 14px; padding: 1rem 1.5rem; color:#fff; display:flex; justify-content:space-between; align-items:center; }
+                .net-box span { font-size: 0.9rem; opacity: 0.85; }
+                .net-box strong { font-size: 1.8rem; }
+                table { width:100%; border-collapse:collapse; font-size: 0.88rem; border:1px solid #e5e7eb; border-radius: 12px; overflow:hidden; }
+                th, td { border:1px solid #e5e7eb; }
+                th { background:#f1f5f9; color:#475569; font-weight:700; padding:10px 14px; text-align:right; }
+                .footer { margin-top: 2rem; text-align:left; font-size:0.78rem; color:#94a3b8; }
+                @page { margin: 1.2cm; size: A4; }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <h1>💰 كشف تحصيل اليوم</h1>
+                <p>${profile.centerName || 'نظام إدارة الدروس'} — أ/ ${profile.teacherName || 'المدير العام'}</p>
+                <p>${todayStrAr}</p>
+                <p>${gradeObj ? gradeObj.name : ''}${groupObj ? ' — ' + groupObj.name : ''}</p>
+            </div>
+
+            <div class="summary">
+                <div class="summary-item" style="border-color:#10b981;">
+                    <span>اشتراكات شهرية</span>
+                    <strong style="color:#10b981;">${totalSub} ج.م</strong>
+                </div>
+                <div class="summary-item" style="border-color:#f59e0b;">
+                    <span>ملازم / أخرى</span>
+                    <strong style="color:#f59e0b;">${totalMisc} ج.م</strong>
+                </div>
+                <div class="summary-item" style="border-color:#ef4444;">
+                    <span>مصروفات</span>
+                    <strong style="color:#ef4444;">-${totalExpenses} ج.م</strong>
+                </div>
+            </div>
+
+            <div class="net-box">
+                <span>صافي العهدة لهذه الجلسة</span>
+                <strong>${netTotal} ج.م</strong>
+            </div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th>اسم الطالب</th>
+                        <th>البند</th>
+                        <th style="text-align:center;">المبلغ</th>
+                        <th style="text-align:center;">الوقت</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${paymentsRows}
+                    ${expensesRows}
+                    ${emptyRow}
+                </tbody>
+            </table>
+
+            <div class="footer">طبع بواسطة نظام إدارة الدروس | ${new Date().toLocaleString('ar-EG')}</div>
+        </body>
+        </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => {
+        printWindow.print();
+    }, 500);
+}
+
+// ── طباعة كشف جميع المجموعات لليوم ──────────────────────────────────
+function _printDailyTreasuryAllGroups() {
+    const profile = (typeof getProgramProfile === 'function') ? getProgramProfile() : { teacherName: 'المدير العام', centerName: 'نظام إدارة الدروس' };
+    const todayStrEn = new Date().toLocaleDateString('en-CA');
+    const todayStrAr = new Date().toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
+    // جمع كل مدفوعات ومصروفات اليوم
+    const allTodayPayments = db.payments.filter(p =>
+        new Date(p.date).toLocaleDateString('en-CA') === todayStrEn
+    );
+    const allTodayExpenses = (db.expenses || []).filter(e =>
+        new Date(e.date).toLocaleDateString('en-CA') === todayStrEn
+    );
+
+    // تجميع المبالغ الكلية
+    let grandSub = 0, grandMisc = 0, grandExp = 0;
+    allTodayPayments.forEach(p => {
+        if (p.category === 'اشتراك شهري') grandSub += (p.amount || 0);
+        else grandMisc += (p.amount || 0);
+    });
+    allTodayExpenses.forEach(e => grandExp += (e.amount || 0));
+    const grandNet = grandSub + grandMisc - grandExp;
+
+    // بناء الجداول مُقسَّمة حسب المجموعة
+    let groupSections = '';
+    const groups = [...db.groups].sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+
+    groups.forEach(group => {
+        const grpPayments = allTodayPayments.filter(p => {
+            const student = db.students.find(s => s.id === p.studentId);
+            return student && String(student.groupId) === String(group.id);
+        });
+        const grpExpenses = allTodayExpenses.filter(e => String(e.groupId || '') === String(group.id));
+
+        if (grpPayments.length === 0 && grpExpenses.length === 0) return; // لا تحصيلات لهذه المجموعة
+
+        let grpSub = 0, grpMisc = 0, grpExp = 0;
+        grpPayments.forEach(p => {
+            if (p.category === 'اشتراك شهري') grpSub += (p.amount || 0);
+            else grpMisc += (p.amount || 0);
+        });
+        grpExpenses.forEach(e => grpExp += (e.amount || 0));
+
+        const payRows = grpPayments.map((p, i) => {
+            const student = db.students.find(s => s.id === p.studentId);
+            return `<tr style="${i % 2 === 0 ? 'background:#fafafa;' : ''}">
+                <td style="padding:8px 12px; font-weight:700;">${student ? student.name : '—'}</td>
+                <td style="padding:8px 12px; color:#64748b;">${p.category}</td>
+                <td style="padding:8px 12px; text-align:center; font-weight:800; color:#10b981;">${p.amount} ج.م</td>
+                <td style="padding:8px 12px; text-align:center; color:#94a3b8; font-size:.8rem;">${new Date(p.date).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</td>
+            </tr>`;
+        }).join('');
+
+        const expRows = grpExpenses.map(e => `
+            <tr style="background:#fff5f5;">
+                <td style="padding:8px 12px; color:#ef4444;">↳ ${e.title}</td>
+                <td style="padding:8px 12px; color:#94a3b8;">مصروف</td>
+                <td style="padding:8px 12px; text-align:center; font-weight:800; color:#ef4444;">-${e.amount} ج.م</td>
+                <td style="padding:8px 12px; text-align:center; color:#94a3b8;">—</td>
+            </tr>`).join('');
+
+        const grpGradeObj = (typeof gradesList !== 'undefined') ? gradesList.find(g => String(g.id) === String(group.grade)) : null;
+        const gradeLabel = grpGradeObj ? grpGradeObj.name : (group.grade || '');
+
+        groupSections += `
+            <div class="group-block" style="margin-bottom:2.2rem; page-break-inside:avoid;">
+                <div style="background:linear-gradient(135deg,#4f46e5,#7c3aed); color:#fff; padding:.7rem 1.2rem; border-radius:10px 10px 0 0; display:flex; justify-content:space-between; align-items:center;">
+                    <strong style="font-size:1rem;">📚 ${group.name}${gradeLabel ? ' — ' + gradeLabel : ''}</strong>
+                    <span style="font-size:.85rem; opacity:.9;">صافي: ${(grpSub + grpMisc - grpExp)} ج.م</span>
+                </div>
+                <table style="width:100%; border-collapse:collapse; font-size:.85rem; border:1px solid #e5e7eb; border-top:none;">
+                    <thead>
+                        <tr style="background:#f1f5f9;">
+                            <th style="padding:8px 12px; text-align:right; color:#475569;">اسم الطالب</th>
+                            <th style="padding:8px 12px; text-align:right; color:#475569;">البند</th>
+                            <th style="padding:8px 12px; text-align:center; color:#475569;">المبلغ</th>
+                            <th style="padding:8px 12px; text-align:center; color:#475569;">الوقت</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${payRows}${expRows}
+                        ${(grpPayments.length === 0 && grpExpenses.length === 0) ? '<tr><td colspan="4" style="text-align:center; padding:1rem; color:#94a3b8;">لا توجد تحصيلات</td></tr>' : ''}
+                    </tbody>
+                </table>
+                <div style="background:#f8fafc; border:1px solid #e5e7eb; border-top:none; padding:.5rem 1.2rem; border-radius:0 0 10px 10px; display:flex; gap:1.5rem; font-size:.83rem;">
+                    <span>اشتراكات: <strong style="color:#10b981;">${grpSub} ج.م</strong></span>
+                    <span>أخرى: <strong style="color:#f59e0b;">${grpMisc} ج.م</strong></span>
+                    ${grpExp > 0 ? `<span>مصروفات: <strong style="color:#ef4444;">-${grpExp} ج.م</strong></span>` : ''}
+                </div>
+            </div>`;
+    });
+
+    if (!groupSections) {
+        groupSections = '<p style="text-align:center; color:#94a3b8; padding:2rem;">لا توجد تحصيلات لأي مجموعة اليوم</p>';
+    }
+
+    const printWindow = window.open('', '_blank', 'width=800,height=950');
+    if (!printWindow) {
+        showNotification('يرجى السماح بفتح النوافذ المنبثقة (Popups) لطباعة الكشف', 'error');
+        return;
+    }
+    printWindow.document.write(`<!DOCTYPE html>
+        <html dir="rtl" lang="ar">
+        <head>
+            <meta charset="UTF-8">
+            <title>كشف تحصيل جميع المجموعات - ${todayStrAr}</title>
+            <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+            <style>
+                * { margin:0; padding:0; box-sizing:border-box; }
+                body { font-family:'Cairo',sans-serif; direction:rtl; background:#fff; color:#1e293b; padding:28px; }
+                .main-header { text-align:center; background:linear-gradient(135deg,#0ea5e9,#0284c7); color:#fff; padding:1.4rem 2rem; border-radius:16px; margin-bottom:1.5rem; }
+                .main-header h1 { font-size:1.5rem; font-weight:900; }
+                .main-header p { margin-top:4px; opacity:.9; font-size:.92rem; }
+                .grand-summary { display:grid; grid-template-columns:repeat(4,1fr); gap:.9rem; margin-bottom:1.8rem; }
+                .gs-item { text-align:center; padding:.85rem; border-radius:12px; background:#f8fafc; border-bottom:4px solid #cbd5e1; }
+                .gs-item span { display:block; font-size:.78rem; color:#64748b; margin-bottom:3px; }
+                .footer { margin-top:1.5rem; text-align:left; font-size:.75rem; color:#94a3b8; }
+                @page { margin:1.2cm; size:A4; }
+            </style>
+        </head>
+        <body>
+            <div class="main-header">
+                <h1>🖨️ كشف تحصيل جميع المجموعات</h1>
+                <p>${profile.centerName || 'نظام إدارة الدروس'} — أ/ ${profile.teacherName || 'المدير العام'}</p>
+                <p>${todayStrAr}</p>
+            </div>
+            <div class="grand-summary">
+                <div class="gs-item" style="border-color:#10b981;">
+                    <span>اشتراكات شهرية</span>
+                    <strong style="color:#10b981; font-size:1.3rem;">${grandSub} ج.م</strong>
+                </div>
+                <div class="gs-item" style="border-color:#f59e0b;">
+                    <span>ملازم / أخرى</span>
+                    <strong style="color:#f59e0b; font-size:1.3rem;">${grandMisc} ج.م</strong>
+                </div>
+                <div class="gs-item" style="border-color:#ef4444;">
+                    <span>مصروفات</span>
+                    <strong style="color:#ef4444; font-size:1.3rem;">-${grandExp} ج.م</strong>
+                </div>
+                <div class="gs-item" style="border-color:#4f46e5; background:#f5f3ff;">
+                    <span style="color:#4f46e5;">الصافي الكلي</span>
+                    <strong style="color:#4f46e5; font-size:1.3rem;">${grandNet} ج.م</strong>
+                </div>
+            </div>
+            ${groupSections}
+            <div class="footer">طبع بواسطة نظام إدارة الدروس | ${new Date().toLocaleString('ar-EG')}</div>
+        </body>
+        </html>`);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => printWindow.print(), 600);
+}
+
 function printDailyTreasuryReport() {
     const todayStrAr = new Date().toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
     const todayStrEn = new Date().toLocaleDateString('en-CA');
 
     const todayPayments = db.payments.filter(p => {
@@ -6752,6 +7724,7 @@ function printExpensesReport() {
 }
 
 async function deleteStudent(id) {
+    if (!rbacGuardDelete('حذف الطالب')) return;
     if (!confirm('هل أنت متأكد من حذف هذا الطالب نهائياً؟')) return;
     db.students = db.students.filter(s => s.id !== id);
     await StorageEngine.delete('students', id);
@@ -6823,104 +7796,398 @@ function sendWhatsApp(studentId, target) {
     window.open(`https://wa.me/2${phone}?text=${encodeURIComponent(msg)}`, '_blank');
 }
 
-function generateMonthlyReport(id) {
+// ============================================================
+//  Monthly Performance Report — Rebuilt
+//  تقرير الأداء الشهري — نسخة مطوّرة بالكامل
+//
+//  الإصلاحات الجوهرية:
+//   1) الحضور/الغياب: يُحسب من db.attendance بدقّة لكل الفترة المختارة
+//      (لم يعد يعتمد على db.settings.activeCycle الهش/العام).
+//   2) الامتحانات: تُفلتر بمجموعة الطالب (groupId) + صفّه + الفترة.
+//      الغياب عن امتحان لا يُحسب إلا إذا كان الامتحان خاصاً بمجموعته.
+//   3) الدرجات تُعرض "X من Y" + نسبة + تقييم.
+//   4) تصفّح كل الشهور (الحالي + السابقة) عبر بيانات حقيقية مجمّعة
+//      من الحضور/الامتحانات/الدفعات — وليس مرتبط بدورة نشطة واحدة.
+//   5) بيانات الاشتراك الشهري (دفع/تاريخ/حالة/متأخرات) من db.payments.
+//   6) تصميم جديد بالكامل لمنطقة التقرير.
+// ============================================================
+
+const ARABIC_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+
+function _periodKey(year, month) { return `${year}-${String(month).padStart(2, '0')}`; }
+
+function _monthBounds(year, month) {
+    const start = new Date(year, month, 1, 0, 0, 0, 0);
+    const end = new Date(year, month + 1, 1, 0, 0, 0, 0); // exclusive
+    return { start, end };
+}
+
+/**
+ * يبني قائمة كل الشهور التي يوجد لها أي بيانات فعلية لهذا الطالب
+ * (حضور، امتحانات لمجموعته، أو دفعات)، بالإضافة للشهر الحالي دائماً.
+ * @returns {Array<{year:number, month:number, key:string, label:string}>} مرتبة تنازلياً (الأحدث أولاً)
+ */
+function buildAvailableReportPeriods(student) {
+    const keysMap = new Map();
+
+    const addDate = (d) => {
+        if (!d || isNaN(d.getTime())) return;
+        const y = d.getFullYear(), m = d.getMonth();
+        keysMap.set(_periodKey(y, m), { year: y, month: m });
+    };
+
+    db.attendance.forEach(a => {
+        if (a.studentId == student.id) addDate(new Date(a.date));
+    });
+
+    db.payments.forEach(p => {
+        if (p.studentId == student.id) {
+            if (p.year && p.month) addDate(new Date(p.year, p.month - 1, 1));
+            else addDate(new Date(p.date));
+        }
+    });
+
+    db.exams
+        .filter(e => String(e.grade) === String(student.grade) &&
+                     (!e.groupId || String(e.groupId) === String(student.groupId)))
+        .forEach(e => addDate(new Date(e.id)));
+
+    addDate(new Date()); // الشهر الحالي دائماً متاح
+
+    const periods = Array.from(keysMap.values()).map(({ year, month }) => ({
+        year, month,
+        key: _periodKey(year, month),
+        label: `${ARABIC_MONTHS[month]} ${year}`
+    }));
+
+    periods.sort((a, b) => (b.year - a.year) || (b.month - a.month));
+    return periods;
+}
+
+let _currentReportState = { studentId: null, periodKey: null, periods: [] };
+
+function generateMonthlyReport(id, forcedPeriodKey = null) {
     const s = db.students.find(x => x.id === id);
     if (!s) return;
 
-    // Dynamic Header Info
-    const now = new Date();
-    const monthName = now.toLocaleString('ar-EG', { month: 'long' });
-    const yearName = now.getFullYear();
-    document.getElementById('report-date-range').innerText = `للفترة: ${monthName} ${yearName}`;
+    const periods = buildAvailableReportPeriods(s);
+    let periodKey = forcedPeriodKey;
+    if (!periodKey || !periods.some(p => p.key === periodKey)) {
+        periodKey = periods.length ? periods[0].key : _periodKey(new Date().getFullYear(), new Date().getMonth());
+    }
+
+    _currentReportState = { studentId: id, periodKey, periods };
+
+    renderMonthlyReportPeriodSelector();
+    renderMonthlyReportBody();
+
+    toggleModal('report-modal', true);
+}
+
+function changeReportPeriod(newKey) {
+    if (!_currentReportState.studentId) return;
+    _currentReportState.periodKey = newKey;
+    renderMonthlyReportPeriodSelector();
+    renderMonthlyReportBody();
+}
+
+function stepReportPeriod(direction) {
+    const { periods, periodKey } = _currentReportState;
+    const idx = periods.findIndex(p => p.key === periodKey);
+    if (idx === -1) return;
+    const newIdx = idx - direction; // periods[0] هو الأحدث
+    if (newIdx < 0 || newIdx >= periods.length) return;
+    changeReportPeriod(periods[newIdx].key);
+}
+
+function renderMonthlyReportPeriodSelector() {
+    const wrap = document.getElementById('report-period-selector');
+    if (!wrap) return;
+    const { periods, periodKey } = _currentReportState;
+    const idx = periods.findIndex(p => p.key === periodKey);
+    const isNewest = idx <= 0;
+    const isOldest = idx === periods.length - 1;
+
+    wrap.innerHTML = `
+        <button class="btn report-nav-btn" ${isOldest ? 'disabled' : ''} onclick="stepReportPeriod(-1)" title="الشهر السابق">
+            <i class="fas fa-chevron-right"></i>
+        </button>
+        <select class="form-input report-period-select" onchange="changeReportPeriod(this.value)" style="margin:0; width:auto; min-width:160px; text-align:center; font-weight:700;">
+            ${periods.map(p => `<option value="${p.key}" ${p.key === periodKey ? 'selected' : ''}>${p.label}</option>`).join('')}
+        </select>
+        <button class="btn report-nav-btn" ${isNewest ? 'disabled' : ''} onclick="stepReportPeriod(1)" title="الشهر التالي">
+            <i class="fas fa-chevron-left"></i>
+        </button>
+    `;
+}
+
+function renderMonthlyReportBody() {
+    const { studentId, periodKey, periods } = _currentReportState;
+    const s = db.students.find(x => x.id === studentId);
+    if (!s) return;
+    const period = periods.find(p => p.key === periodKey) || periods[0];
+    if (!period) return;
+
+    const { start, end } = _monthBounds(period.year, period.month);
+    const profile = (typeof getProgramProfile === 'function') ? getProgramProfile() : { teacherName: 'المدير العام', centerName: 'نظام إدارة الدروس' };
+    const groupObj = db.groups.find(g => String(g.id) === String(s.groupId));
+    const gradeObj = (typeof gradesList !== 'undefined') ? gradesList.find(g => String(g.id) === String(s.grade)) : null;
+
+    // ── Header info ──
+    document.getElementById('report-teacher-name').innerText = `المدرس: أ/ ${profile.teacherName || 'المدير العام'}`;
+    document.getElementById('report-date-range').innerText = `للفترة: ${period.label}`;
     document.getElementById('rep-st-name').innerText = s.name;
-    document.getElementById('rep-st-code').innerText = s.qrCode;
-    document.getElementById('rep-st-points').innerText = s.points;
+    document.getElementById('rep-st-code').innerText = s.qrCode || '---';
+    document.getElementById('rep-st-points').innerText = s.points || 0;
+    const gradeEl = document.getElementById('rep-st-grade');
+    if (gradeEl) gradeEl.innerText = gradeObj ? gradeObj.name : (s.grade || '---');
+    const groupEl = document.getElementById('rep-st-group');
+    if (groupEl) groupEl.innerText = groupObj ? groupObj.name : '---';
 
-    // Use cycle start date if active, otherwise start of calendar month
-    const startOfPeriod = db.settings.activeCycle ? new Date(db.settings.activeCycle) : new Date(now.getFullYear(), now.getMonth(), 1);
+    // ──────────────────────────────────────────────────────
+    // 1) الحضور والغياب — من db.attendance + db.absenceSessions معاً
+    //    لضمان احتساب جميع الجلسات المسجّلة في الشهر
+    // ──────────────────────────────────────────────────────
 
-    // --- 1. Attendance Logic (This Period) ---
-    const currentMonthAtts = db.attendance.filter(a =>
-        a.studentId == s.id &&
-        new Date(a.date) >= startOfPeriod
+    // أ) سجلات db.attendance المباشرة للطالب في الفترة
+    const periodAtts = db.attendance.filter(a => {
+        if (a.studentId != s.id) return false;
+        const d = new Date(a.date);
+        return d >= start && d < end;
+    });
+
+    // ب) جلسات absenceSessions التي يُذكر فيها الطالب كحاضر أو غائب
+    //    نستخدمها لدعم الحسابات التي تمت عبر أرشيف الجلسات
+    const sessionPresent = (db.absenceSessions || []).filter(sess => {
+        const d = new Date(sess.date);
+        if (d < start || d >= end) return false;
+        if (sess.grade && String(sess.grade) !== String(s.grade)) return false;
+        return Array.isArray(sess.presentIds) && sess.presentIds.includes(s.id);
+    });
+    const sessionAbsent = (db.absenceSessions || []).filter(sess => {
+        const d = new Date(sess.date);
+        if (d < start || d >= end) return false;
+        if (sess.grade && String(sess.grade) !== String(s.grade)) return false;
+        return Array.isArray(sess.absentIds) && sess.absentIds.includes(s.id);
+    });
+
+    // ج) الدمج: نأخذ سجلات db.attendance أولاً ثم نُكمّل من absenceSessions
+    //    بتجنّب احتساب نفس الجلسة مرتين (نقارن بتاريخ + مجموعة)
+    const attPresentDates = new Set(
+        periodAtts.filter(a => a.status === 'present')
+                  .map(a => new Date(a.date).toLocaleDateString('en-CA'))
+    );
+    const attAbsentDates = new Set(
+        periodAtts.filter(a => a.status === 'absent')
+                  .map(a => new Date(a.date).toLocaleDateString('en-CA'))
     );
 
-    const attendDays = currentMonthAtts.filter(a => a.status === 'present');
-    const absentDays = currentMonthAtts.filter(a => a.status === 'absent');
+    // إضافة جلسات الحضور من absenceSessions التي ليس لها سجل في attendance
+    const extraPresentSessions = sessionPresent.filter(sess => {
+        const dStr = new Date(sess.date).toLocaleDateString('en-CA');
+        return !attPresentDates.has(dStr);
+    });
+    const extraAbsentSessions = sessionAbsent.filter(sess => {
+        const dStr = new Date(sess.date).toLocaleDateString('en-CA');
+        return !attAbsentDates.has(dStr);
+    });
 
-    // --- 2. Exam Logic (This Period) ---
-    const studentMarks = db.scores.filter(sc => sc.studentId == s.id);
-    const monthlyExams = db.exams.filter(e =>
-        e.grade == s.grade &&
-        new Date(e.id) >= (startOfPeriod.getTime() - 86400000) // Include exams on same day start
-    );
+    // د) البناء النهائي للسجلات
+    const presentRecords = [
+        ...periodAtts.filter(a => a.status === 'present').sort((a, b) => new Date(a.date) - new Date(b.date)),
+        ...extraPresentSessions.map(sess => ({ date: sess.date, status: 'present', _fromSession: true, _sessionName: sess.name }))
+    ].sort((a, b) => new Date(a.date) - new Date(b.date));
 
+    const absentRecords = [
+        ...periodAtts.filter(a => a.status === 'absent').sort((a, b) => new Date(a.date) - new Date(b.date)),
+        ...extraAbsentSessions.map(sess => ({ date: sess.date, status: 'absent', _fromSession: true, _sessionName: sess.name }))
+    ].sort((a, b) => new Date(a.date) - new Date(b.date));
+
+    // ──────────────────────────────────────────────────────
+    // 2) الامتحانات — فقط امتحانات مجموعة الطالب نفسها (أو امتحانات
+    //    عامة للصف بدون مجموعة محددة)، وفي حدود الشهر المختار
+    // ──────────────────────────────────────────────────────
+    const periodExams = db.exams.filter(e => {
+        if (String(e.grade) !== String(s.grade)) return false;
+        if (e.groupId && String(e.groupId) !== String(s.groupId)) return false;
+        const d = new Date(e.id);
+        return d >= start && d < end;
+    }).sort((a, b) => a.id - b.id);
+
+    const examRows = periodExams.map(ex => {
+        const score = db.scores.find(sc => sc.examId === ex.id && sc.studentId == s.id);
+        if (!score) return { exam: ex, status: 'unrecorded', mark: null };
+        if (score.mark === -1) return { exam: ex, status: 'absent', mark: null };
+        return { exam: ex, status: 'present', mark: score.mark };
+    });
+
+    const examsAttended = examRows.filter(r => r.status === 'present');
+    const examsAbsent = examRows.filter(r => r.status === 'absent');
+
+    // ──────────────────────────────────────────────────────
+    // 3) الاشتراك الشهري لهذا الشهر بالتحديد
+    // ──────────────────────────────────────────────────────
+    const periodPayments = db.payments.filter(p => {
+        if (p.studentId != s.id || p.category !== 'اشتراك شهري') return false;
+        if (p.year && p.month) return (p.year === period.year && (p.month - 1) === period.month);
+        const d = new Date(p.date);
+        return d >= start && d < end;
+    });
+    const latestPayment = periodPayments.sort((a, b) => new Date(b.date) - new Date(a.date))[0] || null;
+
+    let subscriptionStatusHtml;
+    if (latestPayment) {
+        if (latestPayment.isExemption) {
+            subscriptionStatusHtml = `<span class="rep-badge rep-badge-info">معفى من الاشتراك</span>`;
+        } else {
+            const discountNote = latestPayment.discount ? ` (بعد خصم ${latestPayment.discount} ج.م)` : '';
+            subscriptionStatusHtml = `<span class="rep-badge rep-badge-success">مدفوع: ${latestPayment.amount} ج.م${discountNote}</span>`;
+        }
+    } else {
+        const now = new Date();
+        const isPastOrCurrentMonth = (period.year < now.getFullYear()) ||
+            (period.year === now.getFullYear() && period.month <= now.getMonth());
+        subscriptionStatusHtml = isPastOrCurrentMonth
+            ? `<span class="rep-badge rep-badge-danger">لم يتم الدفع — متأخرات</span>`
+            : `<span class="rep-badge rep-badge-muted">لم يحن وقت الدفع بعد</span>`;
+    }
+    const paymentDateStr = latestPayment ? new Date(latestPayment.date).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }) : '---';
+
+    // ──────────────────────────────────────────────────────
+    // بناء HTML للملخص (البطاقات العلوية) + صندوق الاشتراك
+    // ──────────────────────────────────────────────────────
+    const summaryHtml = `
+        <div class="rep-summary-grid">
+            <div class="rep-stat-card rep-stat-accent">
+                <div class="rep-stat-icon"><i class="fas fa-calendar-check"></i></div>
+                <div class="rep-stat-value">${presentRecords.length}</div>
+                <div class="rep-stat-label">حصص حضرها</div>
+            </div>
+            <div class="rep-stat-card rep-stat-danger">
+                <div class="rep-stat-icon"><i class="fas fa-calendar-times"></i></div>
+                <div class="rep-stat-value">${absentRecords.length}</div>
+                <div class="rep-stat-label">حصص غاب عنها</div>
+            </div>
+            <div class="rep-stat-card rep-stat-primary">
+                <div class="rep-stat-icon"><i class="fas fa-file-alt"></i></div>
+                <div class="rep-stat-value">${examsAttended.length}</div>
+                <div class="rep-stat-label">امتحانات دخلها</div>
+            </div>
+            <div class="rep-stat-card rep-stat-warning">
+                <div class="rep-stat-icon"><i class="fas fa-user-times"></i></div>
+                <div class="rep-stat-value">${examsAbsent.length}</div>
+                <div class="rep-stat-label">امتحانات غاب عنها</div>
+            </div>
+        </div>
+    `;
+
+    const subscriptionHtml = `
+        <div class="rep-subscription-box">
+            <div class="rep-sub-row">
+                <span class="rep-sub-label"><i class="fas fa-wallet"></i> حالة الاشتراك:</span>
+                ${subscriptionStatusHtml}
+            </div>
+            <div class="rep-sub-row">
+                <span class="rep-sub-label"><i class="fas fa-calendar-day"></i> تاريخ الدفع:</span>
+                <span>${paymentDateStr}</span>
+            </div>
+        </div>
+    `;
+
+    // ──────────────────────────────────────────────────────
+    // بناء صفوف الجدول التفصيلي
+    // ──────────────────────────────────────────────────────
     let reportRows = [];
 
-    // Add Attendance Summary Row
     reportRows.push(`
-        <tr style="background: rgba(16, 185, 129, 0.05);">
-            <td><strong>حضور وانضباط</strong></td>
-            <td>إحصاء الشهر الحالي</td>
-            <td>${attendDays.length} حضور / ${absentDays.length} غياب</td>
-            <td>${attendDays.length > 3 ? 'التزام ممتاز' : 'يحتاج متابعة'}</td>
+        <tr class="rep-section-row">
+            <td colspan="4"><i class="fas fa-user-clock"></i> الحضور والانضباط</td>
+        </tr>
+    `);
+    reportRows.push(`
+        <tr>
+            <td><strong>إحصاء عام</strong></td>
+            <td>إجمالي حصص الشهر المسجلة</td>
+            <td>${presentRecords.length} حضور / ${absentRecords.length} غياب</td>
+            <td>${presentRecords.length > absentRecords.length ? '<span class="rep-pill rep-pill-good">التزام جيد</span>' : (periodAtts.length === 0 ? '<span class="rep-pill rep-pill-muted">لا توجد بيانات</span>' : '<span class="rep-pill rep-pill-bad">يحتاج متابعة</span>')}</td>
         </tr>
     `);
 
-    // Add Detailed Present Dates
-    if (attendDays.length > 0) {
-        const datesStr = attendDays.map(a => new Date(a.date).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' })).join(', ');
+    if (presentRecords.length > 0) {
+        const datesStr = presentRecords.map(a => new Date(a.date).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' })).join('، ');
         reportRows.push(`
             <tr>
                 <td style="color:var(--accent)">سجل الحضور</td>
-                <td colspan="2" style="font-size:0.85rem;">تواريخ الحضور: ${datesStr}</td>
+                <td colspan="2" style="font-size:0.85rem;">تواريخ الحضور (${presentRecords.length}): ${datesStr}</td>
                 <td>✅</td>
             </tr>
         `);
     }
 
-    // Add Detailed Absent Dates
-    if (absentDays.length > 0) {
-        const datesStr = absentDays.map(a => new Date(a.date).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' })).join(', ');
+    if (absentRecords.length > 0) {
+        const datesStr = absentRecords.map(a => new Date(a.date).toLocaleDateString('ar-EG', { day: 'numeric', month: 'numeric' })).join('، ');
         reportRows.push(`
             <tr style="color:var(--danger)">
                 <td>سجل الغياب</td>
-                <td colspan="2" style="font-size:0.85rem;">تواريخ الغياب: ${datesStr}</td>
-                <td>⚠️ مبرر/غير مبرر</td>
+                <td colspan="2" style="font-size:0.85rem;">تواريخ الغياب (${absentRecords.length}): ${datesStr}</td>
+                <td>⚠️</td>
             </tr>
         `);
     }
 
-    // Add Exam Scores
-    monthlyExams.forEach(ex => {
-        const score = studentMarks.find(m => m.examId === ex.id);
-        if (score) {
-            const percent = Math.round((score.mark / ex.maxMarks) * 100);
-            reportRows.push(`
-                <tr>
-                    <td><strong>امتحان</strong></td>
-                    <td>${ex.title}</td>
-                    <td>${score.mark} / ${ex.maxMarks} (${percent}%)</td>
-                    <td style="font-weight:bold; color:${percent >= 90 ? '#10b981' : (percent >= 50 ? '#f59e0b' : '#ef4444')}">
-                        ${percent >= 90 ? 'ممتاز ⭐' : (percent >= 75 ? 'جيد جداً' : (percent >= 50 ? 'مقبول' : 'ضعيف'))}
-                    </td>
-                </tr>
-            `);
-        } else {
-            reportRows.push(`
-                <tr style="background: #fff1f2;">
-                    <td><strong>امتحان</strong></td>
-                    <td>${ex.title}</td>
-                    <td style="color:var(--danger)">لم يحضر ❌</td>
-                    <td style="color:var(--danger)">لا توجد نتيجة</td>
-                </tr>
-            `);
-        }
-    });
+    reportRows.push(`
+        <tr class="rep-section-row">
+            <td colspan="4"><i class="fas fa-file-invoice"></i> الامتحانات (مجموعة الطالب فقط)</td>
+        </tr>
+    `);
 
-    document.getElementById('report-data-body').innerHTML = reportRows.join('') || '<tr><td colspan="4" style="text-align:center; padding:2rem;">لا توجد بيانات مسجلة لهذا الطالب في الشهر الحالي</td></tr>';
+    if (examRows.length === 0) {
+        reportRows.push(`
+            <tr>
+                <td colspan="4" style="text-align:center; padding:1rem; color:var(--text-muted);">لا توجد امتحانات مسجلة لمجموعة الطالب في هذا الشهر</td>
+            </tr>
+        `);
+    } else {
+        examRows.forEach(r => {
+            const ex = r.exam;
+            if (r.status === 'present') {
+                const percent = Math.round((r.mark / ex.maxMarks) * 100);
+                const evalLabel = percent >= 90 ? 'ممتاز ⭐' : (percent >= 75 ? 'جيد جداً' : (percent >= 50 ? 'مقبول' : 'ضعيف'));
+                const evalColor = percent >= 90 ? '#10b981' : (percent >= 50 ? '#f59e0b' : '#ef4444');
+                reportRows.push(`
+                    <tr>
+                        <td><strong>امتحان</strong></td>
+                        <td>${ex.title}</td>
+                        <td>${r.mark} من ${ex.maxMarks} (${percent}%)</td>
+                        <td style="font-weight:bold; color:${evalColor}">${evalLabel}</td>
+                    </tr>
+                `);
+            } else if (r.status === 'absent') {
+                reportRows.push(`
+                    <tr style="background: #fff1f2;">
+                        <td><strong>امتحان</strong></td>
+                        <td>${ex.title}</td>
+                        <td style="color:var(--danger)">غائب ❌</td>
+                        <td style="color:var(--danger)">لا توجد نتيجة</td>
+                    </tr>
+                `);
+            } else {
+                reportRows.push(`
+                    <tr style="background:#fffbeb;">
+                        <td><strong>امتحان</strong></td>
+                        <td>${ex.title}</td>
+                        <td style="color:var(--text-muted)">لم تُرصد نتيجته بعد</td>
+                        <td style="color:var(--text-muted)">—</td>
+                    </tr>
+                `);
+            }
+        });
+    }
 
-    toggleModal('report-modal', true);
+    document.getElementById('report-data-body').innerHTML = reportRows.join('');
+
+    let topInfo = document.getElementById('report-top-info');
+    if (topInfo) topInfo.innerHTML = summaryHtml + subscriptionHtml;
 }
 
 // --- 13. Data Persistence & Recovery Logic ---
@@ -6930,13 +8197,16 @@ async function exportData() {
 
         if (!StorageEngine.db) await StorageEngine.init();
 
-        const snapshot = {};
+        const snapshot = {
+            __system_backup__: true,
+            __version__: 2,
+        };
+
         const tables = ['students', 'attendance', 'exams', 'scores', 'expenses', 'handouts', 'studentHandouts', 'materials', 'quizzes', 'rewards', 'payments', 'waQueue', 'groups', 'cycles', 'absenceSessions', 'dailyTreasuryArchives', 'staff', 'shifts', 'courseCodes', 'platformCourses', 'platformSubscriptions'];
 
         for (const t of tables) {
             try {
-                if (t === 'settings') snapshot[t] = db._settings;
-                else snapshot[t] = await StorageEngine.getAll(t);
+                snapshot[t] = await StorageEngine.getAll(t);
             } catch (e) {
                 console.warn(`Failed to export table: ${t}`, e);
                 snapshot[t] = [];
@@ -6944,24 +8214,26 @@ async function exportData() {
         }
 
         snapshot.settings = db._settings || {};
-        snapshot.gradesList = gradesList;
-        snapshot.activeGrade = currentGrade;
-        snapshot.activeGroup = currentGroupId;
-        snapshot.dailyTreasuryLastArchiveDate = db.dailyTreasuryLastArchiveDate || localStorage.getItem('dailyTreasuryLastArchiveDate') || null;
-        snapshot.localStorageSnapshot = {};
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            snapshot.localStorageSnapshot[key] = localStorage.getItem(key);
-        }
+        snapshot.gradesList = gradesList || [];
+        snapshot.activeGrade = currentGrade || null;
+        snapshot.activeGroup = currentGroupId || null;
+        snapshot.dailyTreasuryLastArchiveDate =
+            db.dailyTreasuryLastArchiveDate ||
+            localStorage.getItem('dailyTreasuryLastArchiveDate') ||
+            localStorage.getItem('dt_last_archive_date') ||
+            null;
         snapshot.exportDate = new Date().toISOString();
+        // لا نُخزّن localStorageSnapshot — كانت تربط الملف بالجهاز المصدر
 
-        const fileContent = `/** 
- * نظام إدارة الدروس Permanent Data Backup - (data.js)
- * Created: ${new Date().toLocaleString()}
- */
-window.edu_initial_data = ${JSON.stringify(snapshot, null, 4)};`;
+        const jsonBody = JSON.stringify(snapshot, null, 2);
+        const fileContent =
+            `/* SYSTEM_BACKUP_V2\n` +
+            ` * Created: ${new Date().toLocaleString('ar-EG')}\n` +
+            ` * هذا الملف نسخة احتياطية من نظام إدارة الدروس — لا تعدّله يدوياً\n` +
+            ` */\n` +
+            `window.edu_initial_data = ${jsonBody};\n`;
 
-        const blob = new Blob([fileContent], { type: 'application/javascript' });
+        const blob = new Blob([fileContent], { type: 'application/javascript; charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         document.body.appendChild(a);
@@ -6975,39 +8247,154 @@ window.edu_initial_data = ${JSON.stringify(snapshot, null, 4)};`;
             window.URL.revokeObjectURL(url);
         }, 100);
 
-        showNotification('🛡️ تم حفظ نسخة الحماية (data.js) بنجاح! يمكنك الآن نقل هذا الملف لأي جهاز آخر أو استعادته في حالة الطوارئ.', 'success');
+        showNotification('🛡️ تم حفظ نسخة الحماية (data.js) بنجاح! يمكنك نقلها لأي جهاز أو متصفح آخر.', 'success');
     } catch (error) {
         console.error('Export Error:', error);
         showNotification('❌ حدث خطأ أثناء تجميع البيانات: ' + error.message, 'error');
     }
 }
-
 async function importData(input) {
     if (!input.files || input.files.length === 0) return;
 
-    const confirmImport = confirm('⚠️ تنبيه هام: أنت على وشك استعادة بيانات من ملف خارجي. سيتم دمج هذه البيانات مع البيانات الحالية. هل تريد الاستمرار؟');
+    const confirmImport = confirm('⚠️ تنبيه هام: أنت على وشك استعادة بيانات من ملف.\nسيتم دمجها مع البيانات الحالية بدون حذف أي شيء.\nهل تريد الاستمرار؟');
     if (!confirmImport) return;
+
+    const file = input.files[0];
+    // أعد تعيين قيمة الـ input حتى يمكن اختيار نفس الملف مرة أخرى
+    input.value = '';
 
     const reader = new FileReader();
     reader.onload = async (e) => {
         try {
-            showNotification('⏳ جاري معالجة الملف واستعادة البيانات... يرجى الانتظار', 'info');
-            const success = await hydrateDatabase(e.target.result);
+            showNotification('⏳ جاري قراءة الملف واستعادة البيانات... يرجى الانتظار', 'info');
+            const fileContent = e.target.result;
+
+            if (!fileContent || fileContent.trim().length < 10) {
+                throw new Error('الملف فارغ أو تالف');
+            }
+
+            // ── استخراج مرن للبيانات من الملف — يقبل أي صيغة ──
+            let parsedData = null;
+
+            // 🔧 محاولة 1: JSON مباشر
+            try { 
+                parsedData = JSON.parse(fileContent.trim());
+                console.log('✅ تم قراءة الملف كـ JSON مباشر');
+            } catch (_) {}
+
+            // 🔧 محاولة 2: window.edu_initial_data = {...}; (الصيغة القياسية لنظام إدارة الدروس)
+            // greedy match لضمان التقاط الـ JSON كاملاً حتى آخر }
+            if (!parsedData) {
+                try {
+                    const m = fileContent.match(/window\.edu_initial_data\s*=\s*([\s\S]+);/);
+                    if (m && m[1]) {
+                        const jsonStr = m[1].substring(0, m[1].lastIndexOf('}') + 1).trim();
+                        parsedData = JSON.parse(jsonStr);
+                        console.log('✅ تم قراءة الملف من window.edu_initial_data (greedy)');
+                    }
+                } catch (_) {}
+            }
+
+            // 🔧 محاولة 3: أول بلوك {} كامل في الملف (من أول { لآخر })
+            if (!parsedData) {
+                try {
+                    const first = fileContent.indexOf('{');
+                    const last  = fileContent.lastIndexOf('}');
+                    if (first !== -1 && last > first) {
+                        parsedData = JSON.parse(fileContent.substring(first, last + 1));
+                        console.log('✅ تم قراءة الملف من أول بلوك {}');
+                    }
+                } catch (_) {}
+            }
+
+            // 🔧 محاولة 4: مصفوفة [] (students مباشرة)
+            if (!parsedData && fileContent.trim().startsWith('[')) {
+                try {
+                    const arr = JSON.parse(fileContent.trim());
+                    if (Array.isArray(arr)) {
+                        parsedData = { students: arr };
+                        console.log('✅ تم قراءة الملف كـ مصفوفة students');
+                    }
+                } catch (_) {}
+            }
+
+            // 🔧 محاولة 5: تنظيف شامل — إزالة التعليقات ومتغير window ثم parse
+            if (!parsedData) {
+                try {
+                    const cleaned = fileContent
+                        .replace(/\/\*[\s\S]*?\*\//g, '')
+                        .replace(/\/\/.*$/gm, '')
+                        .replace(/^\s*window\.\w+\s*=\s*/m, '')
+                        .trim()
+                        .replace(/;\s*$/, '');
+                    parsedData = JSON.parse(cleaned);
+                    console.log('✅ تم قراءة الملف بعد تنظيف شامل');
+                } catch (_) {}
+            }
+
+            // 🔧 محاولة 6: Function sandbox — آخر ملاذ
+            if (!parsedData) {
+                try {
+                    const execStr = fileContent
+                        .replace(/\/\*[\s\S]*?\*\//g, '')
+                        .replace(/\/\/.*$/gm, '');
+                    const fn = new Function('window', execStr + '; return window.edu_initial_data;');
+                    const result = fn({});
+                    if (result && typeof result === 'object') {
+                        parsedData = result;
+                        console.log('✅ تم قراءة الملف عبر Function sandbox');
+                    }
+                } catch (_) {}
+            }
+
+            if (!parsedData || typeof parsedData !== 'object') {
+                throw new Error('لم يتم التعرف على صيغة الملف. تأكد أن الملف هو data.js الصادر من نظام إدارة الدروس.');
+            }
+
+            // ⭐ طباعة معلومات تشخيصية
+            console.log('📊 البيانات المستخرجة من الملف:', {
+                hasStudents: !!parsedData.students,
+                studentsCount: Array.isArray(parsedData.students) ? parsedData.students.length : 0,
+                hasAttendance: !!parsedData.attendance,
+                attendanceCount: Array.isArray(parsedData.attendance) ? parsedData.attendance.length : 0,
+                hasPayments: !!parsedData.payments,
+                paymentsCount: Array.isArray(parsedData.payments) ? parsedData.payments.length : 0,
+                keys: Object.keys(parsedData)
+            });
+
+            const success = await hydrateDatabase(parsedData);
             if (success) {
-                showNotification('✅ تم استعادة البيانات بنجاح! سيتم تحديث البرنامج الآن بصورة كاملة.', 'success');
+                showNotification('✅ تم استعادة البيانات بنجاح! سيتم تحديث البرنامج...', 'success');
                 setTimeout(() => location.reload(), 2000);
             } else {
-                throw new Error('Hydration returned false');
+                throw new Error('تعذّر استيراد البيانات — الملف لا يحتوي على بيانات صالحة');
             }
         } catch (err) {
             console.error('Import Error:', err);
-            alert('❌ فشل في استيراد البيانات: تأكد من اختيار ملف (data.js) صحيح أو ملف JSON صالح.');
+            // استخراج رسالة الخطأ بغض النظر عن نوعه (Error / Event / string)
+            const errMsg = (err && err.message)
+                ? err.message
+                : (err && err.target && err.target.error)
+                    ? err.target.error.message
+                    : (typeof err === 'string' ? err : 'خطأ غير معروف — راجع Console للتفاصيل');
+            alert(
+                '❌ فشل استيراد النسخة الاحتياطية\n\n' +
+                'السبب: ' + errMsg + '\n\n' +
+                'تأكد من الآتي:\n' +
+                '• الملف هو data.js الذي صدّره نظام إدارة الدروس مباشرة\n' +
+                '• اسم الملف لا يهم — data.js أو data (2).js كلها مقبولة\n' +
+                '• لم يتم فتح الملف وتعديله يدوياً\n' +
+                '• حجم الملف أكبر من 1 كيلوبايت'
+            );
         }
     };
-    reader.readAsText(input.files[0]);
+    reader.onerror = () => {
+        alert('❌ تعذّر قراءة الملف. تأكد أن الملف غير تالف وحاول مرة أخرى.');
+    };
+    reader.readAsText(file, 'utf-8');
 }
 
-const APP_THEME_KEY = 'alamin_theme';
+const APP_THEME_KEY = 'system_theme';
 const APP_THEMES = [
     { id: 'academic', name: 'أكاديمي', swatch: 'academic' },
     { id: 'emerald', name: 'زمردي', swatch: 'emerald' },
@@ -7425,7 +8812,35 @@ function ensureSettingsSection() {
                     </label>
                     <input id="settings-import-file" type="file" accept=".js,.json" style="display:none" onchange="importData(this)">
                 </div>
-                <p class="settings-note">احفظ نسخة احتياطية قبل أي تعديل كبير أو نقل البرنامج لجهاز آخر.</p>
+                <p class="settings-note">احفظ نسخة احتياطية قبل أي تعديل كبير أو نقل البرنامج لجهاز آخر. الملف المُصدَّر يعمل على أي جهاز أو متصفح.</p>
+            </div>
+
+            <div class="settings-panel">
+                <h3><i class="fas fa-clock"></i> تصفير العهدة اليومية التلقائي</h3>
+                <div class="settings-row">
+                    <label for="settings-archive-hour">ساعة التصفير والأرشفة التلقائية</label>
+                    <select id="settings-archive-hour" class="form-input" onchange="saveTreasuryArchiveHour(this.value)">
+                        <option value="0">12:00 منتصف الليل (12 AM)</option>
+                        <option value="1">1:00 ص</option>
+                        <option value="2">2:00 ص</option>
+                        <option value="3">3:00 ص</option>
+                        <option value="4">4:00 ص</option>
+                        <option value="5">5:00 ص</option>
+                        <option value="6">6:00 ص</option>
+                        <option value="7">7:00 ص</option>
+                        <option value="8">8:00 ص</option>
+                        <option value="9">9:00 م</option>
+                        <option value="21">9:00 م</option>
+                        <option value="22">10:00 م</option>
+                        <option value="23">11:00 م</option>
+                    </select>
+                </div>
+                <div class="settings-actions" style="margin-top:10px;">
+                    <button class="btn btn-primary" onclick="runManualTreasuryArchiveNow()">
+                        <i class="fas fa-archive"></i> أرشفة العهدة الآن يدوياً
+                    </button>
+                </div>
+                <p class="settings-note">عند الوصول للساعة المحددة يتم حفظ العهدة اليومية في الأرشيف تلقائياً وتصفيرها. يمكنك أيضاً الأرشفة اليدوية في أي وقت.</p>
             </div>
         </div>
     `;
@@ -7450,12 +8865,23 @@ function renderProgramSettings() {
     if (phone) phone.value = profile.phone || '';
     if (fee) fee.value = db.settings.monthlyFee || 0;
     if (commission) commission.value = db.settings.centerCommissionPercent || 0;
-    if (printWidth) printWidth.value = localStorage.getItem('alamin_print_width') || '80mm';
+    if (printWidth) printWidth.value = localStorage.getItem('system_print_width') || '80mm';
     if (zoom) zoom.innerText = `${Math.round(appZoom * 100)}%`;
 
     const activeTheme = normalizeAppTheme(localStorage.getItem(APP_THEME_KEY) || 'morning');
     document.getElementById('settings-morning-btn')?.classList.toggle('active', activeTheme === 'morning');
     document.getElementById('settings-night-btn')?.classList.toggle('active', activeTheme === 'night');
+    // ── ساعة أرشفة العهدة ──
+    const archiveHourSelect = document.getElementById('settings-archive-hour');
+    if (archiveHourSelect) {
+        const savedHour = String(
+            (db._settings && db._settings.treasuryArchiveHour != null)
+                ? db._settings.treasuryArchiveHour
+                : (localStorage.getItem('treasuryArchiveHour') || '0')
+        );
+        archiveHourSelect.value = savedHour;
+    }
+
 }
 
 function saveProgramSettings() {
@@ -7470,7 +8896,7 @@ function saveProgramSettings() {
     db.settings.centerCommissionPercent = Number.isFinite(commission) ? Math.min(100, Math.max(0, commission)) : 0;
 
     const printWidth = document.getElementById('settings-print-width')?.value || '80mm';
-    localStorage.setItem('alamin_print_width', printWidth);
+    localStorage.setItem('system_print_width', printWidth);
     localStorage.setItem('edu_master_settings', JSON.stringify(db._settings));
 
     applyProgramProfile();
@@ -7591,9 +9017,15 @@ function loadScript(src) {
     });
 }
 
+// ─── Firebase معطّل — النظام يعمل أوفلاين فقط ───────────────────────────────
+async function ensureFirebaseInitialized() {
+    // معطّل عن قصد: النظام لا يتصل بأي قاعدة بيانات خارجية
+    return false;
+}
 
 async function importPlatformCourseCodes() {
-    showNotification('هذه الميزة غير متاحة في النسخة Offline', 'info');
+    // معطّل — النظام يعمل أوفلاين فقط بدون اتصال بقاعدة بيانات خارجية
+    showNotification('⚠️ هذه الخاصية معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
 }
 function printPlatformCourseCards() {
     const rows = getPlatformCodesFiltered();
@@ -7628,9 +9060,41 @@ function printPlatformCourseCards() {
     printWindow.document.write(html);
     printWindow.document.close();
 }
+async function exportStudentsToFirebase() {
+    // معطّل — النظام يعمل أوفلاين فقط بدون اتصال بقاعدة بيانات خارجية
+    showNotification('⚠️ خاصية التصدير معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
+}
+
+function saveTreasuryArchiveHour(hour) {
+    const h = parseInt(hour, 10);
+    if (!db._settings) db._settings = {};
+    db._settings.treasuryArchiveHour = h;
+    localStorage.setItem('treasuryArchiveHour', String(h));
+    db.save();
+    showNotification(`✅ تم حفظ ساعة الأرشفة: ${h}:00`, 'success');
+}
+
+function runManualTreasuryArchiveNow() {
+    if (!confirm('سيتم الآن أرشفة عهدة اليوم الحالي وتسجيلها في الأرشيف. هل تريد الاستمرار؟')) return;
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    _archiveDateTreasury(todayStr);
+    db.dailyTreasuryLastArchiveDate = todayStr;
+    localStorage.setItem('dt_last_archive_date', todayStr);
+    localStorage.setItem('dailyTreasuryLastArchiveDate', todayStr);
+    db.save();
+    showNotification('✅ تمت أرشفة عهدة اليوم بنجاح', 'success');
+    if (document.getElementById('daily-treasury-modal')?.style.display === 'block') {
+        renderDailyTreasuryArchives();
+    }
+}
+
 
 window.exportData = exportData;
+window.saveTreasuryArchiveHour = saveTreasuryArchiveHour;
+window.runManualTreasuryArchiveNow = runManualTreasuryArchiveNow;
+window.exportStudentsToFirebase = exportStudentsToFirebase;
 window.importData = importData;
+window._archiveDateTreasury = _archiveDateTreasury;
 window.importPlatformCourseCodes = importPlatformCourseCodes;
 window.renderPlatformCodesSection = renderPlatformCodesSection;
 window.printPlatformCourseCards = printPlatformCourseCards;
@@ -7644,8 +9108,17 @@ window.onload = async () => {
         return;
     }
 
-    // ── تشغيل البرنامج ──────────────────────────────────────────
-    applyZoom();
+    // ── ضمان المجاميع الثابتة للحجز عند كل تشغيل ──────────────
+    // يضمن أن g2a..g2c و g3a..g3c موجودة دائماً بـ IDs الصحيحة
+    // ويُصلح أي ربط خاطئ للطلاب من مزامنات سابقة
+    try {
+        await seedBookingGroups();
+        await repairGroupBindings();
+    } catch (e) {
+        console.warn('[startup] seedBookingGroups/repairGroupBindings:', e);
+    }
+
+    applyZoom(); // Apply the saved zoom level
     initGradeSelects(); // Initialize all grade selects
     if (typeof initFilters === 'function') initFilters(); // Initialize other filters
     if (typeof initStudentGroups === 'function') initStudentGroups();
@@ -7738,8 +9211,9 @@ const exposures = {
     collectMonthlyPayment, exemptMonthlyPayment, discountMonthlyPayment, renderFinances, toggleMonthlyPayment,
     showReceiptSelectionModal, confirmReceiptPrint, skipReceiptPrint, printMonthlyReceipt,
     initReceiptsSection, searchPaymentCodeSection, renderReceiptsList,
-    renderDailyTreasury, renderDailyTreasuryArchives, manualResetDailyTreasury,
-    viewDailyArchive, printDtArchiveDetail,
+    renderDailyTreasury, renderDailyTreasuryArchives, manualResetDailyTreasury, showDailyTreasuryReport,
+    viewDailyArchive, printDtArchiveDetail, showPrintDailyOptions, printDailyTreasuryReport,
+    renderQuickDailyTreasuryModal,
 
     // Quizzes & Hall of Fame
     handleAddReward, redeemReward,
@@ -7753,10 +9227,10 @@ const exposures = {
     // WhatsApp & Communication
     saveTemplates, sendFromQueue, removeFromQueue, clearQueue,
     addToQueueBatch, renderWABot, openWhatsAppMenu, sendWhatsApp,
-    generateMonthlyReport, sendAbsenceWhatsApp,
+    generateMonthlyReport, changeReportPeriod, stepReportPeriod, sendAbsenceWhatsApp,
 
     // Data & Sync
-    exportData, importData, importFromFolder, showCycleArchive, viewArchivedCycle,
+    exportData, exportStudentsToFirebase, importData, importFromFolder, showCycleArchive, viewArchivedCycle,
     applyAppTheme, toggleDayNightMode, initExperienceEnhancements, updateExperienceSummary,
     initProgramSettings, renderProgramSettings, saveProgramSettings,
     prepareHandoverDownload: async () => {
@@ -7771,7 +9245,7 @@ const exposures = {
         snapshot.gradesList = gradesList;
 
         const dataJsContent = `/**
- * نظام إدارة الدروس Data Storage File - للبيع والنقل
+ * نظام إدارة الدروس - Data Storage File - للبيع والنقل
  * Created: ${new Date().toLocaleString()}
  */
 window.edu_initial_data = ${JSON.stringify(snapshot, null, 4)};`;
@@ -7985,7 +9459,7 @@ function generatePrintableIDCards(students, mode = 'normal') {
 
             html += '<div class="page">' +
                 '<div class="card">' +
-                '<div class="header-text">نظام إدارة الدروس</div>' +
+                '<div class="header-text">منصة نظام إدارة الدروس</div>' +
 
                 '<div style="font-size: ' + (tFont * 0.7) + 'px; color: #333; margin-bottom: 3px;">' + gradeName + '</div>' +
                 '<div class="student-name">' + s.name + '</div>' +
@@ -8070,51 +9544,112 @@ function toggleMobileSidebar() {
     overlay.classList.toggle('active');
 }
 
-// 2. Splash Screen Sequencer
+// 2. Splash Screen Sequencer — مع دعم RBAC
 function checkAppPassword(val) {
-    const correct = (db._settings.globalPasswords && db._settings.globalPasswords.main) || '2446';
-    if (val === correct) {
+    const adminPass    = RBAC.PASSWORDS.admin;    // 20062006
+    const employeePass = (db._settings.globalPasswords && db._settings.globalPasswords.main) || RBAC.PASSWORDS.employee; // 2446
+
+    const isAdmin    = (val === adminPass);
+    const isEmployee = (val === employeePass);
+
+    if (isAdmin || isEmployee) {
+        // ✅ تسجيل دخول ناجح فوراً
+        const role = isAdmin ? 'admin' : 'employee';
+        RBAC.login(role);
+        RBAC.log('login', role);
+
         const passwordScreen = document.getElementById('password-screen');
-        const loadingScreen = document.getElementById('loading-screen');
+        const loadingScreen  = document.getElementById('loading-screen');
+        const passwordInput  = document.getElementById('app-password-input');
+        const errorDiv       = document.getElementById('password-error');
+        const successDiv     = document.getElementById('password-success');
+
+        // إخفاء رسالة الخطأ فوراً
+        if (errorDiv) errorDiv.style.display = 'none';
+        
+        // إظهار رسالة النجاح فوراً
+        if (successDiv) {
+            successDiv.style.display = 'block';
+            successDiv.innerHTML = `<i class="fas fa-check-circle"></i> تم تسجيل الدخول بنجاح!`;
+        }
+        
+        // تعطيل حقل الإدخال
+        if (passwordInput) passwordInput.disabled = true;
         if (passwordScreen) passwordScreen.style.display = 'none';
-        if (loadingScreen) loadingScreen.style.display = 'block';
+        if (loadingScreen)  loadingScreen.style.display  = 'block';
 
         setTimeout(() => {
             const splash = document.getElementById('app-splash');
             if (splash) {
                 splash.style.opacity = '0';
-                setTimeout(() => {
-                    splash.style.display = 'none';
-                }, 1000);
+                setTimeout(() => { splash.style.display = 'none'; }, 1000);
+            }
+            RBAC.applyToUI();
+
+            if (typeof startBookingAutoSync === 'function') {
+                setTimeout(startBookingAutoSync, 3000);
+            }
+            // الموظف يروح الحضور مباشرة، المشرف يروح الداشبورد
+            if (role === 'employee') {
+                setTimeout(() => showSection('attendance'), 2200);
             }
         }, 2000);
-    } else if (val.length === 4) {
+    } else {
+        // ❌ كلمة مرور خاطئة — فوراً عند عدم التطابق
         const err = document.getElementById('password-error');
-        if (err) {
-            err.style.display = 'block';
-            setTimeout(() => {
-                err.style.display = 'none';
-                document.getElementById('app-password-input').value = '';
-            }, 1000);
+        const successDiv = document.getElementById('password-success');
+        
+        // إخفاء أي رسالة نجاح سابقة
+        if (successDiv) successDiv.style.display = 'none';
+
+        // التحقق من الطول والقيمة
+        if (val.length > 0) {
+            const expectedLength = val.length <= 4 ? 4 : 8;
+            const expectedPass = expectedLength === 4 ? employeePass : adminPass;
+            
+            if (val !== expectedPass.substring(0, val.length)) {
+                // الباسورد غلط حتى لو مكتمل أم لا
+                if (err) {
+                    err.style.display = 'block';
+                    err.innerHTML = `<i class="fas fa-exclamation-triangle"></i> كلمة المرور غير صحيحة!`;
+                }
+            } else {
+                // ما زال يكتب الباسورد الصحيح - إخفاء الخطأ
+                if (err) err.style.display = 'none';
+            }
+        } else {
+            // حقل فارغ - إخفاء الخطأ
+            if (err) err.style.display = 'none';
         }
     }
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
-    try {
-        await ensureAppLoaded();
-    } catch (err) {
-        return;
-    }
-
-    // Initial check and periodic check for date change (Midnight Reset)
-    autoArchiveDailyTreasury();
-    setInterval(autoArchiveDailyTreasury, 60000); // Check every minute
-
+    // ─── إظهار شاشة كلمة المرور فوراً بدون انتظار أي شيء ───
+    // هذا يضمن ظهور الشاشة حتى بدون إنترنت عند أول تشغيل
     const splash = document.getElementById('app-splash');
     if (splash) {
         splash.style.display = 'flex';
+        // تأخير بسيط لضمان ظهور الـ splash قبل أي عملية ثقيلة
+        await new Promise(r => setTimeout(r, 50));
         document.getElementById('app-password-input')?.focus();
+    }
+
+    try {
+        await ensureAppLoaded();
+    } catch (err) {
+        // حتى لو فشل التحميل، تبقى شاشة المرور ظاهرة
+        // المستخدم يدخل كلمة المرور وتعمل محلياً
+        console.warn('[App] ensureAppLoaded failed, running in offline mode:', err);
+        // لا نعود هنا — نستمر لتشغيل ما يمكن تشغيله بدون Firebase
+    }
+
+    // Initial check and periodic check for date change (Midnight Reset)
+    try {
+        autoArchiveDailyTreasury();
+        setInterval(autoArchiveDailyTreasury, 60000); // Check every minute
+    } catch (e) {
+        console.warn('[App] autoArchiveDailyTreasury skipped:', e);
     }
 });
 
@@ -8293,7 +9828,7 @@ function printStudentsData() {
     <body onload="window.print()">
         <div class="header">
             <h1>سجل بيانات الطلاب التفصيلي</h1>
-            <p>نظام إدارة الدروس</p>
+            <p>نظام إدارة الدروس - المدير العام</p>
             <p>المرحلة: ${gradeBadge} | إجمالي الطلاب: ${students.length}</p>
         </div>
         <table>
@@ -8894,3 +10429,323 @@ window.diagnoseStaffAuth = diagnoseStaffAuth;
 //  IDs ثابتة: g2a g2b g2c (ثاني ثانوي) | g3a g3b g3c (ثالث ثانوي)
 //  هذه المجاميع يجب أن تكون موجودة دائماً في السيستم بنفس الـ IDs
 // ══════════════════════════════════════════════════════════════
+const BOOKING_GROUPS_DEF = [
+  // ── ثاني ثانوي ─────────────────────────────────────────────
+  { id:'g2a', name:'مجموعة A — ثاني ثانوي', days:'السبت والثلاثاء',  time:'٤:٠٠ م — ٦:٠٠ م', grade:'2', price:350 },
+  { id:'g2b', name:'مجموعة B — ثاني ثانوي', days:'الأحد والأربعاء',  time:'٥:٠٠ م — ٧:٠٠ م', grade:'2', price:350 },
+  { id:'g2c', name:'مجموعة C — ثاني ثانوي', days:'الاثنين والخميس', time:'٦:٠٠ م — ٨:٠٠ م', grade:'2', price:350 },
+  // ── ثالث ثانوي ─────────────────────────────────────────────
+  { id:'g3a', name:'مجموعة A — ثالث ثانوي', days:'السبت والثلاثاء',  time:'٢:٠٠ م — ٤:٠٠ م', grade:'3', price:400 },
+  { id:'g3b', name:'مجموعة B — ثالث ثانوي', days:'الأحد والأربعاء',  time:'٣:٠٠ م — ٥:٠٠ م', grade:'3', price:400 },
+  { id:'g3c', name:'مجموعة C — ثالث ثانوي', days:'الاثنين والخميس', time:'٧:٠٠ م — ٩:٠٠ م', grade:'3', price:400 },
+];
+
+// ── أسماء بديلة قديمة للمجاميع (لاستيعاب بيانات قبل التوحيد) ──
+// booking.html كان بيحفظ name بدون " — ثاني ثانوي" في بعض النسخ
+const BOOKING_GROUPS_ALT_NAMES = {
+  'g2a': ['مجموعة A', 'Group A', 'group a', 'مجموعة a'],
+  'g2b': ['مجموعة B', 'Group B', 'group b', 'مجموعة b'],
+  'g2c': ['مجموعة C', 'Group C', 'group c', 'مجموعة c'],
+  'g3a': ['مجموعة A', 'Group A', 'group a', 'مجموعة a'],
+  'g3b': ['مجموعة B', 'Group B', 'group b', 'مجموعة b'],
+  'g3c': ['مجموعة C', 'Group C', 'group c', 'مجموعة c'],
+};
+
+// ═══════════════════════════════════════════════════════════════
+//  seedBookingGroups
+//  يضمن أن المجاميع الستة موجودة بـ IDs الثابتة دائماً.
+//  يُعالج ثلاث حالات:
+//    1. المجموعة موجودة بنفس الـ id → تحديث بياناتها فقط
+//    2. موجودة بـ id مختلف (رقمي قديم / اسم مختلف قليلاً)
+//       → توحيد الـ id + إعادة ربط كل طلابها
+//    3. غير موجودة أصلاً → إضافتها
+// ═══════════════════════════════════════════════════════════════
+async function seedBookingGroups() {
+  if (!StorageEngine.db) await StorageEngine.init();
+
+  // أعد تحميل المجاميع من IndexedDB للتأكد من أحدث نسخة
+  db.groups = await StorageEngine.getAll('groups');
+
+  const groupIdRemap  = {}; // oldId → canonical id
+  const groupsToSave  = []; // المجاميع التي تحتاج حفظ
+  let   anyChange     = false;
+
+  for (const def of BOOKING_GROUPS_DEF) {
+
+    // ── 1. تطابق تام بالـ id ──────────────────────────────────
+    const exactIdx = db.groups.findIndex(g => String(g.id) === String(def.id));
+    if (exactIdx !== -1) {
+      // حدّث البيانات لو اختلفت (اسم / وقت / سعر) بدون المساس بالـ id
+      const existing = db.groups[exactIdx];
+      const needsUpdate =
+        existing.name  !== def.name  ||
+        existing.days  !== def.days  ||
+        existing.time  !== def.time  ||
+        existing.grade !== def.grade ||
+        existing.price !== def.price;
+      if (needsUpdate) {
+        db.groups[exactIdx] = { ...existing, ...def };
+        groupsToSave.push(db.groups[exactIdx]);
+        anyChange = true;
+      }
+      groupIdRemap[def.id] = def.id;
+      continue;
+    }
+
+    // ── 2. بحث بالاسم الكامل + الصف ─────────────────────────
+    let dupeIdx = db.groups.findIndex(g =>
+      String(g.grade) === String(def.grade) &&
+      String(g.name)  === String(def.name)
+    );
+
+    // ── 2b. بحث بالأسماء البديلة + الصف ─────────────────────
+    if (dupeIdx === -1) {
+      const altNames = BOOKING_GROUPS_ALT_NAMES[def.id] || [];
+      dupeIdx = db.groups.findIndex(g =>
+        String(g.grade) === String(def.grade) &&
+        altNames.some(alt => String(g.name).includes(alt))
+      );
+    }
+
+    // ── 2c. بحث بالوقت + الصف (fallback قوي) ────────────────
+    if (dupeIdx === -1) {
+      dupeIdx = db.groups.findIndex(g =>
+        String(g.grade) === String(def.grade) &&
+        String(g.time)  === String(def.time)
+      );
+    }
+
+    if (dupeIdx !== -1) {
+      const oldId = String(db.groups[dupeIdx].id);
+      // سجّل الـ remap قبل التغيير
+      groupIdRemap[oldId] = def.id;
+      // استبدل بالكائن الكامل الصحيح مع الـ id الثابت
+      db.groups[dupeIdx] = { ...db.groups[dupeIdx], ...def, id: def.id };
+      groupsToSave.push(db.groups[dupeIdx]);
+      // احذف السجل القديم من IndexedDB (ID مختلف = سجل مختلف)
+      if (oldId !== def.id) await StorageEngine.delete('groups', oldId);
+      anyChange = true;
+      continue;
+    }
+
+    // ── 3. مجموعة جديدة كلياً → أضفها ──────────────────────
+    const newGroup = { ...def };
+    db.groups.push(newGroup);
+    groupsToSave.push(newGroup);
+    groupIdRemap[def.id] = def.id;
+    anyChange = true;
+  }
+
+  // ── حفظ المجاميع المُعدَّلة/الجديدة ─────────────────────────
+  if (groupsToSave.length > 0) {
+    await StorageEngine.save('groups', groupsToSave);
+  }
+
+  // ── إعادة ربط الطلاب بعد توحيد IDs ─────────────────────────
+  if (Object.keys(groupIdRemap).some(k => groupIdRemap[k] !== k)) {
+    // أعد تحميل الطلاب للتأكد
+    db.students = await StorageEngine.getAll('students');
+    const studentsToFix = [];
+    for (const s of db.students) {
+      const remapped = groupIdRemap[String(s.groupId)];
+      if (remapped && remapped !== String(s.groupId)) {
+        s.groupId = remapped;
+        studentsToFix.push(s);
+      }
+    }
+    if (studentsToFix.length > 0) {
+      await StorageEngine.save('students', studentsToFix);
+      console.log(`[seedBookingGroups] ✅ أُعيد ربط ${studentsToFix.length} طالب بمجموعاتهم الصحيحة`);
+    }
+  }
+
+  if (anyChange) {
+    if (typeof renderGroups === 'function') renderGroups();
+    if (typeof refreshGroupContexts === 'function') refreshGroupContexts();
+    console.log('[seedBookingGroups] ✅ تم توحيد المجاميع الثابتة');
+  } else {
+    console.log('[seedBookingGroups] ✅ المجاميع الثابتة موجودة وسليمة');
+  }
+}
+
+// ─── تحديث شامل بعد استيراد طلاب الحجز (بدون اختطاف السياق الحالي) ─
+function _refreshAllStudentViews(addedStudents) {
+  // ١. إعادة ضبط صفحة قائمة الطلاب
+  if (typeof studentListPage !== 'undefined') studentListPage = 0;
+
+  // ٢. تحديث الـ header بدون تغيير currentGrade أو currentGroupId
+  //    ⚠️ لا نُغيّر الصف/المجموعة الحالية — المستخدم قد يكون داخل صف آخر
+  //    والمزامنة الصامتة يجب ألا تختطف السياق وتُخفي المجموعات الحالية.
+  if (typeof syncUIWithContext === 'function') syncUIWithContext();
+
+  // ٣. تحديث قائمة الطلاب (تعكس الصف/المجموعة الحالية)
+  if (typeof renderStudents === 'function') renderStudents();
+
+  // ٤. تحديث قائمة المجموعات (لتظهر العداد الجديد للطلاب)
+  if (typeof renderGroups === 'function') renderGroups();
+
+  // ٥. لو كنا داخل شاشة تفاصيل مجموعة → نحدّثها فوراً
+  if (typeof renderGroupStudents === 'function') renderGroupStudents();
+  if (typeof updateGroupDetailStats === 'function' && currentGroupId) {
+    updateGroupDetailStats(currentGroupId);
+  }
+
+  // ٦. تحديث الـ dropdowns
+  if (typeof initFilters === 'function') initFilters();
+  if (typeof refreshGroupContexts === 'function') refreshGroupContexts();
+
+  // ٧. لا نُجبر الانتقال لشاشة الطلاب — المزامنة الصامتة لا تُشتّت المستخدم
+}
+
+// ─── State المزامنة ───────────────────────────────────────────────
+let _bookingSyncRunning = false;
+let _lastBookingSync    = null;
+
+// ─── importBookingStudents معطّلة — النظام أوفلاين فقط ─────────────
+async function importBookingStudents(silent = false) {
+  // معطّلة عن قصد: لا يوجد اتصال بقاعدة بيانات خارجية
+  if (!silent) showNotification('⚠️ خاصية استلام الحجوزات معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
+}
+
+// ─── تحديث UI بانر المزامنة ──────────────────────────────────────
+function _updateBookingSyncUI(newCount) {
+  const badge    = document.getElementById('booking-sync-badge');
+  const lastSync = document.getElementById('booking-sync-last');
+  if (badge) {
+    if (newCount > 0) {
+      badge.textContent = '+' + newCount + ' جديد';
+      badge.style.display = 'inline-block';
+      setTimeout(() => { if (badge) badge.style.display = 'none'; }, 10000);
+    } else {
+      badge.style.display = 'none';
+    }
+  }
+  if (lastSync && _lastBookingSync) {
+    lastSync.textContent = '⏱ آخر مزامنة: ' + _lastBookingSync.toLocaleTimeString('ar-EG');
+    lastSync.style.display = 'inline';
+  }
+}
+
+// ─── startBookingAutoSync معطّلة — النظام أوفلاين فقط ───────────────────────
+function startBookingAutoSync() {
+  // معطّلة عن قصد
+}
+
+// ─── ربط startBookingAutoSync بعد نجاح كلمة المرور ──────────────
+// (مُدمج مع RBAC checkAppPassword الجديدة — لا حاجة لـ override منفصل)
+// startBookingAutoSync يُستدعى من checkAppPassword الرئيسية عبر RBAC flow
+
+window.importBookingStudents = importBookingStudents;
+window.seedBookingGroups     = seedBookingGroups;
+window.startBookingAutoSync  = startBookingAutoSync;
+
+// ============================================================
+//  repairGroupBindings  —  إصلاح ربط الطلاب بالمجموعات
+//  يُصلح البيانات القديمة المتأثرة بمشكلة المزامنة:
+//    1. طلاب لديهم groupId لا يتطابق مع أي مجموعة محلية
+//    2. طلاب من الحجز (source: booking_import) لم يُربطوا
+//  يُستدعى يدوياً من الكونسول أو بعد المزامنة
+// ============================================================
+async function repairGroupBindings() {
+  if (!StorageEngine.db) await StorageEngine.init();
+
+  // إعادة تحميل أحدث نسخة من الذاكرة
+  db.groups   = await StorageEngine.getAll('groups');
+  db.students = await StorageEngine.getAll('students');
+
+  const validGroupIds = new Set(db.groups.map(g => String(g.id)));
+  const studentsToFix = [];
+  let fixedCount = 0;
+  let orphanCount = 0;
+
+  for (const student of db.students) {
+    const gid = String(student.groupId || '');
+
+    // ── حالة 1: الـ groupId موجود وصحيح ─────────────────────
+    if (gid && validGroupIds.has(gid)) continue;
+
+    // ── حالة 2: طالب بدون groupId أو بـ groupId غير موجود ──
+    const firebaseGid = String(student.firebaseGroupId || '');
+    let matched = null;
+
+    // أولاً: firebaseGroupId = g2a/g2b/.../g3c مباشرةً (الأكثر دقة)
+    if (firebaseGid && validGroupIds.has(firebaseGid)) {
+      matched = db.groups.find(g => String(g.id) === firebaseGid);
+    }
+
+    // ثانياً: firebaseGroupId موجود لكن مش في validGroupIds
+    // (يعني ممكن يكون الـ groupId القديم قبل التوحيد)
+    if (!matched && firebaseGid) {
+      matched = db.groups.find(g => String(g.id) === firebaseGid);
+    }
+
+    // ثالثاً: طالب حجز — ابحث بالـ groupId الأصلي في BOOKING_GROUPS_DEF
+    // (الـ groupId اللي جاء من Firebase هو نفسه g2a/g2b/...)
+    if (!matched && student.source === 'booking_import') {
+      const origGid = String(student.groupId || firebaseGid || '');
+      const defMatch = (typeof BOOKING_GROUPS_DEF !== 'undefined')
+        ? BOOKING_GROUPS_DEF.find(d => d.id === origGid)
+        : null;
+      if (defMatch) {
+        matched = db.groups.find(g => String(g.id) === defMatch.id) ||
+                  db.groups.find(g => String(g.grade) === defMatch.grade && String(g.time) === defMatch.time);
+      }
+      // لو ما لقيناش بالـ ID جرب بالصف — لكن اختار بالوقت للدقة
+      if (!matched) {
+        const gradeGroups = db.groups.filter(g => String(g.grade) === String(student.grade));
+        matched = gradeGroups[0] || null; // أفضل من لا شيء
+      }
+    }
+
+    // رابعاً: تطابق بالصف فقط (للطلاب المضافين يدوياً بدون مجموعة)
+    if (!matched) {
+      matched = db.groups.find(g => String(g.grade) === String(student.grade));
+    }
+
+    if (matched) {
+      student.groupId = String(matched.id);
+      studentsToFix.push(student);
+      fixedCount++;
+    } else {
+      orphanCount++;
+      console.warn(`[repairGroupBindings] طالب يتيم (لا توجد مجموعة لصفه): ${student.name} — صف: ${student.grade}`);
+    }
+  }
+
+  if (studentsToFix.length > 0) {
+    // تحديث IndexedDB
+    await StorageEngine.save('students', studentsToFix);
+    // تحديث الذاكرة
+    studentsToFix.forEach(fixed => {
+      const idx = db.students.findIndex(s => s.id === fixed.id);
+      if (idx !== -1) db.students[idx] = fixed;
+    });
+    // تحديث الواجهة
+    if (typeof renderStudents === 'function') renderStudents();
+    if (typeof renderGroups === 'function') renderGroups();
+    if (typeof renderGroupStudents === 'function') renderGroupStudents();
+    if (typeof syncUIWithContext === 'function') syncUIWithContext();
+  }
+
+  const msg = fixedCount > 0
+    ? `✅ تم إصلاح ربط ${fixedCount} طالب بمجموعاتهم الصحيحة` +
+      (orphanCount > 0 ? ` | ⚠️ ${orphanCount} طالب لا توجد مجموعة لصفهم` : '')
+    : orphanCount > 0
+      ? `⚠️ ${orphanCount} طالب لا توجد مجموعة لصفهم — تحقق من إنشاء المجموعات أولاً`
+      : '✅ جميع الطلاب مرتبطون بمجموعاتهم بشكل صحيح';
+
+  console.log('[repairGroupBindings]', { fixedCount, orphanCount });
+  if (typeof showNotification === 'function') showNotification(msg, fixedCount > 0 ? 'success' : 'info');
+
+  return { fixedCount, orphanCount };
+}
+
+// ── تشغيل الإصلاح تلقائياً بعد كل مزامنة ──────────────────────
+const _origImportBooking = importBookingStudents;
+window.importBookingStudents = async function(silent = false) {
+  await _origImportBooking(silent);
+  // بعد ثانية من اكتمال الاستيراد نُشغّل الإصلاح التلقائي
+  setTimeout(() => repairGroupBindings(), 1500);
+};
+
+window.repairGroupBindings = repairGroupBindings;

@@ -5,7 +5,7 @@
  *
  *  القاعدة:
  *   • GRADE_MAP  →  المرجع الوحيد لكل السنوات
- *   • systemCode  =  القيمة المخزّنة في localStorage وFirestore للسيستم
+ *   • systemCode  =  القيمة المخزّنة في localStorage للسيستم
  *   • platformCode = القيمة التي تفهمها المنصة (register.html / lessons / courses)
  *   • label       = الاسم العربي الكامل للعرض
  *   • shortLabel  = اسم مختصر للبادجات
@@ -97,7 +97,7 @@ function normalizeGrade(rawValue) {
 }
 
 /**
- * يُوحّد بيانات طالب قادم من Firebase قبل حفظه محلياً.
+ * يُوحّد بيانات طالب قبل حفظه محلياً.
  * يقرأ grade أو offlineGrade ويحوّلهما لـ systemCode.
  */
 function normalizeImportedStudentGrade(data) {
@@ -110,7 +110,7 @@ function normalizeImportedStudentGrade(data) {
 }
 
 /**
- * يُحضّر كائن الطالب للإرسال إلى Firebase / المنصة.
+ * يُحضّر كائن الطالب للحفظ المحلي.
  * يُضيف platformGrade و gradeLabel تلقائياً.
  */
 function buildStudentExportPayload(studentObj) {

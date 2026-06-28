@@ -1,4 +1,16 @@
-const CACHE_VERSION = 'alamin-pwa-v6';
+// ============================================================
+//  sw.js  —  Service Worker مع نظام التحديث التلقائي
+//
+//  آلية التحديث:
+//    1. عند كل فتح للتطبيق يتحقق المتصفح من sw.js تلقائياً
+//    2. إذا تغيّر CACHE_VERSION → يبدأ install جديد في الخلفية
+//    3. بعد اكتمال التحميل، يرسل SW رسالة UPDATE_READY للتطبيق
+//    4. التطبيق يُظهر للمستخدم إشعار "تحديث جاهز" → يضغط → يُطبَّق
+//    5. أو: يُطبَّق تلقائياً بعد 10 ثوانٍ بدون تدخّل
+// ============================================================
+
+const CACHE_VERSION = 'edu-system-pwa-v1';
+
 const APP_SHELL = [
   './',
   './index.html',
@@ -6,34 +18,84 @@ const APP_SHELL = [
   './app.js',
   './archive_functions.js',
   './platform-subscriptions.js',
-  './data.js',
+  './code-generator.js',
+  './grade-mapping.js',
   './manifest.webmanifest',
-  './firebase-config.js',
+
   './app-icon-192.png',
   './app-icon-512.png',
   './app-icon-maskable-512.png',
   './apple-touch-icon.png'
 ];
 
-// ─── Install ───────────────────────────────────────────────
+// ─── Install: تحميل كل ملفات الـ App Shell في الـ Cache ───
 self.addEventListener('install', (event) => {
+  console.log(`[SW] Installing version: ${CACHE_VERSION}`);
   event.waitUntil(
     caches.open(CACHE_VERSION)
-      .then((cache) => Promise.all(APP_SHELL.map((url) => cache.add(url).catch(() => null))))
-      .then(() => self.skipWaiting())
+      .then((cache) => Promise.all(
+        APP_SHELL.map((url) =>
+          cache.add(url).catch((err) => {
+            console.warn('[SW] Failed to cache:', url, err);
+            return null;
+          })
+        )
+      ))
+      // skipWaiting: الـ SW الجديد يأخذ السيطرة فور اكتمال التحميل
+      // لكن لن يُعيد تحميل الصفحة بنفسه — نحن من نقرر متى
+      .then(() => {
+        console.log(`[SW] Install complete: ${CACHE_VERSION}`);
+        return self.skipWaiting();
+      })
   );
 });
 
-// ─── Activate ──────────────────────────────────────────────
+// ─── Activate: حذف الـ Cache القديم وأخذ السيطرة الكاملة ──
 self.addEventListener('activate', (event) => {
+  console.log(`[SW] Activating version: ${CACHE_VERSION}`);
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_VERSION).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(
+        keys
+          .filter((key) => key !== CACHE_VERSION)
+          .map((key) => {
+            console.log(`[SW] Deleting old cache: ${key}`);
+            return caches.delete(key);
+          })
+      ))
       .then(() => self.clients.claim())
+      .then(async () => {
+        // ✅ أبلغ كل النوافذ المفتوحة بأن تحديثاً جديداً تم تفعيله
+        const clients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true
+        });
+        clients.forEach((client) => {
+          client.postMessage({
+            type: 'SW_UPDATED',
+            version: CACHE_VERSION
+          });
+        });
+        console.log(`[SW] Activated & notified ${clients.length} clients`);
+      })
   );
 });
 
-// ─── Fetch ─────────────────────────────────────────────────
+// ─── Fetch: Cache-First للـ Shell، Network-First للباقي ───
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE_VERSION);
+  const cached = await cache.match(request);
+  if (cached) return cached;
+  try {
+    const fresh = await fetch(request, { cache: 'no-store' });
+    if (fresh && fresh.ok) await cache.put(request, fresh.clone());
+    return fresh;
+  } catch (error) {
+    if (request.mode === 'navigate') return cache.match('./index.html');
+    throw error;
+  }
+}
+
 async function networkFirst(request) {
   const cache = await caches.open(CACHE_VERSION);
   try {
@@ -51,68 +113,91 @@ async function networkFirst(request) {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
-  event.respondWith(networkFirst(request));
+
+  const url = new URL(request.url);
+
+  // الموارد الخارجية → Network-First مع Cache fallback
+  if (url.origin !== self.location.origin) {
+    event.respondWith(networkFirst(request));
+    return;
+  }
+
+  // ملفات App Shell المحلية → Cache-First (يعمل فوراً offline)
+  const isShellFile = APP_SHELL.some((shellUrl) => {
+    const normalized = shellUrl.replace('./', '/');
+    return (
+      url.pathname === normalized ||
+      url.pathname === shellUrl ||
+      url.pathname.endsWith(shellUrl.replace('./', ''))
+    );
+  });
+
+  if (isShellFile || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(cacheFirst(request));
+  } else {
+    event.respondWith(networkFirst(request));
+  }
 });
 
-// ─── Periodic Background Sync (Android Chrome) ─────────────
-// بيشتغل في الـ background حتى لو البرنامج مش مفتوح
+// ─── Messages من التطبيق ────────────────────────────────────
+self.addEventListener('message', (event) => {
+  if (!event.data) return;
+
+  // طلب تطبيق SW الجديد فوراً (من زر التحديث في الـ UI)
+  if (event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+
+  // تنظيف كامل للـ Cache + تطبيق التحديث (Hard Refresh)
+  if (event.data.type === 'FORCE_CLEAR_CACHE') {
+    event.waitUntil(
+      caches.keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .then(() => self.skipWaiting())
+    );
+  }
+
+  // تسجيل Periodic Background Sync للخزنة
+  if (event.data.type === 'REGISTER_TREASURY_SYNC') {
+    registerPeriodicSync();
+  }
+
+  if (event.data.type === 'TREASURY_ARCHIVE_DONE') {
+    self._lastArchiveDate = event.data.date;
+  }
+});
+
+// ─── Periodic Background Sync ──────────────────────────────
 self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'treasury-daily-archive') {
     event.waitUntil(notifyClientsToArchive());
   }
 });
 
-// ─── Message من app.js ──────────────────────────────────────
-// app.js بيبعت رسالة عشان يسجل الـ SW أو يطلب أرشفة
-self.addEventListener('message', (event) => {
-  if (!event.data) return;
-
-  // app.js يسجل periodic sync
-  if (event.data.type === 'REGISTER_TREASURY_SYNC') {
-    registerPeriodicSync();
-  }
-
-  // app.js يطلب تذكير باقي الـ clients بالأرشفة
-  if (event.data.type === 'TREASURY_ARCHIVE_DONE') {
-    // حفظ آخر تاريخ أرشفة في SW state
-    self._lastArchiveDate = event.data.date;
-  }
-});
-
-// ─── تسجيل Periodic Sync ───────────────────────────────────
 async function registerPeriodicSync() {
   try {
     const registration = self.registration;
     if (registration && registration.periodicSync) {
       await registration.periodicSync.register('treasury-daily-archive', {
-        minInterval: 12 * 60 * 60 * 1000 // كل 12 ساعة كحد أدنى
+        minInterval: 12 * 60 * 60 * 1000
       });
     }
   } catch (e) {
-    // المتصفح مش بيدعم periodicSync — app.js هيتعامل معاه
-    console.log('[SW] periodicSync not supported, app.js will handle archiving');
+    console.log('[SW] periodicSync not supported');
   }
 }
 
-// ─── إرسال طلب أرشفة لكل الـ clients المفتوحة ─────────────
 async function notifyClientsToArchive() {
-  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const clients = await self.clients.matchAll({
+    type: 'window',
+    includeUncontrolled: true
+  });
   const todayStr = new Date().toLocaleDateString('en-CA');
-
   if (clients.length > 0) {
-    // فيه نافذة مفتوحة — نطلب منها تعمل الأرشفة
-    clients.forEach(client => {
+    clients.forEach((client) => {
       client.postMessage({ type: 'RUN_TREASURY_ARCHIVE', date: todayStr });
     });
   } else {
-    // مفيش نافذة مفتوحة — نحفظ طلب الأرشفة في SW state
-    // لما يفتح البرنامج app.js هيشوف إن فيه أيام فايتة ويأرشفها
     self._pendingArchive = todayStr;
-    console.log('[SW] No clients open. Archive will run when app opens.');
   }
 }
-
-// ─── Push Notification (تنبيه لما يفتح البرنامج) ───────────
-self.addEventListener('push', (event) => {
-  // مش بنستخدمه دلوقتي
-});

@@ -8,7 +8,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="نظام إدارة الدروس">
-    <title>نظام إدارة الدروس</title>
+    <title>نظام إدارة الدروس | نظام إدارة الدروس</title>
     <style>
         .search-results-dropdown {
             position: absolute;
@@ -70,14 +70,23 @@
     <link rel="icon" href="app-icon-192.png" type="image/png">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Google Fonts: non-blocking عند offline -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" onerror="this.remove()">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet"></noscript>
+    <style>
+      /* Fallback font stack عند عدم توفر الإنترنت */
+      body { font-family: 'Outfit', 'Segoe UI', Tahoma, Arial, sans-serif; }
+    </style>
+    <!-- Font Awesome: non-blocking عند offline -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'" onerror="this.remove()">
+    <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer onerror="console.warn('Chart.js not available offline')"></script>
 </head>
 
 <body>
 
-    <div class="splash-overlay" id="app-splash">
+    <div class="splash-overlay" id="app-splash" style="display:flex;">
         <div class="splash-background"></div>
         <div class="splash-content">
             <div class="splash-glass">
@@ -85,21 +94,23 @@
                     <i class="fas fa-university"></i>
                 </div>
                 <h1 class="splash-title">نظام إدارة الدروس</h1>
-                <p class="splash-subtitle">نظام الإدارة المتكامل | لغة عربية</p>
+                <p class="splash-subtitle">نظام الإدارة المتكامل</p>
 
                 <div id="password-screen">
-                    <p style="color: rgba(255,255,255,0.8); margin-bottom: 2rem; font-size: 1.2rem;">يرجى إدخال كلمة
-                        المرور للمتابعة</p>
+                    <p style="color: rgba(255,255,255,0.8); margin-bottom: 2rem; font-size: 1.1rem;">يرجى إدخال كلمة المرور للمتابعة</p>
                     <div style="display: flex; gap: 0.5rem; justify-content: center; margin-bottom: 2rem;">
                         <input type="password" id="app-password-input" class="form-input"
                             style="width: 280px; text-align: center; font-size: 2rem; letter-spacing: 12px; height: 70px; margin-bottom: 0; background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.2); color: #fff; border-radius: 20px;"
-                            placeholder="****" maxlength="4" oninput="checkAppPassword(this.value)">
+                            placeholder="••••" maxlength="8" oninput="checkAppPassword(this.value)">
                     </div>
                     <div id="password-error"
                         style="color: #f43f5e; font-weight: 700; display: none; margin-bottom: 1rem;">
                         <i class="fas fa-exclamation-triangle"></i> كلمة المرور غير صحيحة!
                     </div>
-                    <p style="color: rgba(255,255,255,0.4); font-size: 0.8rem;">نسخة المدير العام - 2026</p>
+                    <div id="password-success"
+                        style="color: #10b981; font-weight: 700; display: none; margin-bottom: 1rem;">
+                        <i class="fas fa-check-circle"></i> تم تسجيل الدخول بنجاح!
+                    </div>
                 </div>
 
                 <div id="loading-screen" style="display: none;">
@@ -132,42 +143,42 @@
         </button>
         <nav>
             <ul class="nav-links">
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" onclick="showGradeSelection()">
                         <i class="fas fa-university" style="color: var(--accent);"></i>
                         <span>إدارة المجموعات والمراحل</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link active" id="nav-dashboard" onclick="showSection('dashboard', this)">
                         <i class="fas fa-home"></i>
                         <span>الرئيسية | الملخص</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" onclick="showSection('students', this)">
                         <i class="fas fa-user-graduate"></i>
                         <span>إدارة الطلاب</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" onclick="showSection('attendance', this)">
                         <i class="fas fa-qrcode"></i>
                         <span>الحضور والمسح</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" id="nav-groups" onclick="showSection('groups', this)">
                         <i class="fas fa-layer-group"></i> إدارة المجموعات
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" onclick="showSection('absence', this)">
                         <i class="fas fa-user-clock"></i>
                         <span>متابعة الغياب اليومي</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" onclick="showSection('exams', this)">
                         <i class="fas fa-file-invoice"></i>
                         <span>نتائج الامتحانات</span>
@@ -175,78 +186,78 @@
                 </li>
 
 
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" onclick="showSection('fast-grading', this)">
                         <i class="fas fa-bolt" style="color:var(--vibrant-orange)"></i>
                         <span>الرصد السريع</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-certificates" onclick="showSection('certificates', this)">
                         <i class="fas fa-certificate"></i> الشهادات
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-hall" onclick="showSection('hall', this)">
                         <i class="fas fa-trophy"></i> لوحة الشرف
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-analytics" onclick="showSection('analytics', this)">
                         <i class="fas fa-brain"></i> تحليلات AI
                     </a>
                 </li>
 
 
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-daily-treasury" onclick="showSection('daily-treasury', this)">
                         <i class="fas fa-cash-register" style="color:var(--accent)"></i>
                         <span>الخزنة اليومية (العهدة)</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-shifts" onclick="showSection('shifts', this)">
                         <i class="fas fa-clock" style="color:var(--royal-gold)"></i>
                         <span>تسجيل الشفتات (Staff)</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" onclick="showSection('payments', this)">
                         <i class="fas fa-wallet"></i>
                         <span>الخزينة والمالية</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" id="nav-receipts" onclick="showSection('receipts', this)">
                         <i class="fas fa-receipt" style="color:var(--vibrant-orange)"></i>
                         <span>وصولات الدفع</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-backup" onclick="showSection('backup', this)">
                         <i class="fas fa-shield-alt" style="color:var(--accent)"></i>
                         <span>مركز حماية البيانات</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="all">
                     <a href="#" class="nav-link" id="nav-idcards" onclick="showSection('idcards', this)">
                         <i class="fas fa-id-card" style="color:var(--electric-cyan)"></i>
                         <span>طباعة الأكواد</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-platform-codes" onclick="showSection('platform-codes', this)">
                         <i class="fas fa-ticket-alt" style="color:var(--accent)"></i>
                         <span>أكواد المنصة</span>
                     </a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-rbac="admin">
                     <a href="#" class="nav-link" id="nav-platform-activation" onclick="showSection('platform-activation', this)">
                         <i class="fas fa-graduation-cap" style="color:#8b5cf6"></i>
                         <span>تفعيل كورسات المنصة</span>
                     </a>
                 </li>
-                <li class="nav-item" style="margin-top: 1rem; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 1rem;">
+                <li class="nav-item" data-rbac="all" style="margin-top: 1rem; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 1rem;">
                     <button class="btn btn-primary" onclick="enterPortalMode()"
                         style="width: 100%; border-radius: 12px; height: 50px;">
                         <i class="fas fa-door-open"></i> بوابة الحضور
@@ -276,7 +287,7 @@
                     <i class="fas fa-bars"></i>
                 </button>
                 <div class="header-text">
-                    <h1 id="page-title">مرحباً، أ/ المدير العام! 👋</h1>
+                    <h1 id="page-title">مرحباً بك في نظام إدارة الدروس 👋</h1>
                     <p style="color: var(--text-muted); margin-top: 0.5rem; font-size: 0.9rem;">إليك ملخص ما يحدث
                         اليوم
                         في دروسك.</p>
@@ -284,6 +295,18 @@
             </div>
             <div style="display: flex; align-items: center; gap: 1rem;">
                 <!-- Zoom Controls -->
+                
+                <!-- ─── زرار تثبيت التطبيق كـ PWA ─── -->
+                <button id="pwa-install-btn"
+                  style="display:none; align-items:center; gap:8px; 
+                         background: linear-gradient(135deg, #4f46e5, #7c3aed); 
+                         color:white; border:none; border-radius:12px; 
+                         padding:0.6rem 1.2rem; font-weight:700; font-size:0.9rem;
+                         cursor:pointer; box-shadow: 0 4px 15px rgba(79,70,229,0.4);"
+                  onclick="triggerPWAInstall()">
+                  <i class="fas fa-download"></i>
+                  <span>تثبيت التطبيق</span>
+                </button>
                 <div class="zoom-controls">
                     <button onclick="changeAppZoom(-0.1)" class="btn-zoom" title="تصغير"><i
                             class="fas fa-search-minus"></i></button>
@@ -310,6 +333,7 @@
                 <button class="btn" style="background: rgba(16, 185, 129, 0.1); color: var(--accent); border: 1px solid var(--accent); border-radius: 12px; font-weight: 700; padding: 0.8rem 1.5rem;" onclick="exportData()">
                     <i class="fas fa-shield-alt"></i> نسخة احتياطية سريعة
                 </button>
+                <!-- زر تصدير للمنصة محذوف — النظام يعمل أوفلاين فقط -->
                 <button class="btn" style="background: var(--bg-light); border: 1px solid var(--border); border-radius: 12px; font-weight: 600;" onclick="showSection('backup')">
                     <i class="fas fa-cog"></i> إعدادات البيانات
                 </button>
@@ -724,7 +748,7 @@
         <section id="groups-section" style="display:none;" class="fade-in">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
                 <h2 style="font-weight: 700;">إدارة مجموعات المواعيد 👥</h2>
-                <button class="btn btn-primary" onclick="openAddGroupModal()">
+                <button class="btn btn-primary" onclick="toggleModal('group-modal', true)">
                     <i class="fas fa-plus"></i> إضافة مجموعة جديدة
                 </button>
             </div>
@@ -821,6 +845,35 @@
 
         <section id="students-section" style="display:none;" class="fade-in">
 
+            <!-- ══ بانر مزامنة طلاب الحجز ══ -->
+            <div id="booking-sync-banner"
+                style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+                       background:linear-gradient(135deg,#ecfdf5,#d1fae5);
+                       border:1.5px solid #6ee7b7; border-radius:14px;
+                       padding:14px 20px; margin-bottom:1.5rem;">
+                <div style="flex:1; min-width:200px;">
+                    <div style="font-weight:800; font-size:14px; color:#065f46;">
+                        <i class="fas fa-link" style="margin-left:6px; color:#059669;"></i>
+                        طلاب الحجز — مزامنة تلقائية مع المنصة
+                    </div>
+                    <div style="font-size:12px; color:#047857; margin-top:3px;">
+                        يسحب الطلاب المعتمدين تلقائياً كل 5 دقائق ويضيفهم فوراً بدون إعادة تشغيل
+                        <span id="booking-sync-last" style="display:none; font-weight:800; margin-right:8px;"></span>
+                    </div>
+                </div>
+                <div style="display:flex; gap:10px; align-items:center;">
+                    <span id="booking-sync-badge"
+                        style="display:none; background:#dc2626; color:#fff; border-radius:20px;
+                               font-size:12px; font-weight:900; padding:4px 12px;"></span>
+                    <button id="btn-import-bookings" onclick="importBookingStudents(false)"
+                        class="btn"
+                        style="background:#059669; color:white; border:none; border-radius:10px;
+                               font-weight:700; padding:0.6rem 1.4rem; font-size:13px; cursor:pointer;">
+                        <i class="fas fa-download"></i> مزامنة الآن
+                    </button>
+                </div>
+            </div>
+            <!-- ══ نهاية البانر ══ -->
             <div
                 style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem;">
                 <h2 style="font-weight: 700;">إدارة سجلات الطلاب 📖</h2>
@@ -1651,7 +1704,7 @@
                     <div
                         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
                         <h3><i class="fas fa-list-ul" style="color:var(--accent)"></i> سجل تحصيل اليوم التفصيلي</h3>
-                        <button class="btn btn-primary" onclick="window.print()" style="background:var(--accent)">
+                        <button class="btn btn-primary" onclick="showPrintDailyOptions()" style="background:var(--accent)">
                             <i class="fas fa-print"></i> طباعة كشف التحصيل اليومي
                         </button>
                     </div>
@@ -1757,6 +1810,40 @@
             </div>
 
             <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 2rem;">
+                <!-- Force Update Card -->
+                <div class="card" id="app-update-card" style="grid-column: span 1; border-top: 5px solid #0ea5e9; background: linear-gradient(145deg,#f0f9ff,#fff);">
+                    <div style="text-align:center; margin-bottom:1.5rem;">
+                        <div style="width:70px; height:70px; background:rgba(14,165,233,0.12); border-radius:50%; display:flex; align-items:center; justify-content:center; margin:0 auto 1rem;">
+                            <i class="fas fa-sync-alt" style="font-size:2rem; color:#0ea5e9;"></i>
+                        </div>
+                        <h3 style="color:#0284c7; font-weight:800; margin-bottom:.4rem;">تحديث التطبيق</h3>
+                        <p style="color:var(--text-muted); font-size:.88rem;">جلب آخر إصدار من الخادم وتحديث التطبيق بدون فقدان أي بيانات.</p>
+                    </div>
+                    <!-- حالة الإصدار -->
+                    <div id="update-status-row" style="display:flex; align-items:center; justify-content:center; gap:.6rem; margin-bottom:1.2rem; font-size:.85rem; color:#64748b;">
+                        <span id="update-status-dot" style="width:10px; height:10px; border-radius:50%; background:#94a3b8; display:inline-block;"></span>
+                        <span id="update-status-text">جاري الفحص...</span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:.8rem;">
+                        <button id="btn-force-update" class="btn" onclick="forceAppUpdate()" style="
+                            width:100%; height:52px; font-size:1rem; font-weight:700;
+                            background:linear-gradient(135deg,#0ea5e9,#0284c7); color:#fff;
+                            border:none; border-radius:14px; cursor:pointer;
+                            box-shadow:0 6px 18px rgba(14,165,233,.28);
+                        ">
+                            <i class="fas fa-cloud-download-alt"></i> تحديث التطبيق الآن
+                        </button>
+                        <button class="btn" onclick="checkForUpdatesManual()" style="
+                            width:100%; height:44px; font-size:.88rem; font-weight:600;
+                            background:rgba(14,165,233,.08); color:#0284c7;
+                            border:1px solid rgba(14,165,233,.25); border-radius:12px;
+                        ">
+                            <i class="fas fa-search"></i> فحص وجود تحديثات
+                        </button>
+                    </div>
+                    <p id="update-last-check" style="font-size:.75rem; color:#94a3b8; text-align:center; margin-top:1rem;"></p>
+                </div>
+
                 <!-- Export Card -->
                 <div class="card" style="border-top: 5px solid var(--primary); padding: 2.5rem;">
                     <div style="text-align: center; margin-bottom: 2rem;">
@@ -1925,7 +2012,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1.5rem; flex-wrap:wrap;">
                 <div>
                     <h2 style="font-size:1.6rem; margin-bottom:0.4rem;">أكواد المنصة</h2>
-                    <p style="color:var(--text-muted);">استلم أكواد الكورسات من Firebase واعرضها حسب الصف والكورس للطباعة ككروت صغيرة.</p>
+                    <p style="color:var(--text-muted);">إدارة أكواد الكورسات المحلية وعرضها حسب الصف والكورس للطباعة ككروت صغيرة.</p>
                 </div>
                 <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
                     <button class="btn" onclick="showReceivedPlatformCourses()" id="btn-view-received-courses"
@@ -2111,6 +2198,43 @@
                 }
             }
         </style>
+
+        <!-- ══ قسم مزامنة المنصة للموظف ══ -->
+        <section id="employee-platform-sync-section" style="display:none;" class="fade-in">
+            <div style="margin-bottom:2rem;">
+                <h2 style="font-size:1.6rem; margin-bottom:0.4rem;"><i class="fas fa-sync-alt" style="color:#8b5cf6"></i> مزامنة المنصة التعليمية</h2>
+                <p style="color:var(--text-muted);">تنفيذ عمليات التصدير والمزامنة مع المنصة التعليمية.</p>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:1.5rem;">
+                <div class="card" style="border-right:4px solid var(--primary);">
+                    <div style="display:flex; align-items:center; gap:1rem; margin-bottom:1.2rem;">
+                        <div style="width:52px; height:52px; border-radius:14px; background:rgba(79,70,229,0.12); display:flex; align-items:center; justify-content:center; font-size:1.5rem; color:var(--primary);"><i class="fas fa-cloud-upload-alt"></i></div>
+                        <div><div style="font-weight:700; font-size:1.1rem;">تصدير الطلاب للمنصة</div><div style="color:var(--text-muted); font-size:0.85rem;">رفع بيانات الطلاب المسجلين</div></div>
+                    </div>
+                    <button class="btn btn-primary" onclick="employeeExportStudents()" id="emp-btn-export" style="width:100%; border-radius:12px; height:46px; font-weight:700;">
+                        <i class="fas fa-cloud-upload-alt"></i> تصدير الطلاب للمنصة
+                    </button>
+                </div>
+                <div class="card" style="border-right:4px solid #8b5cf6;">
+                    <div style="display:flex; align-items:center; gap:1rem; margin-bottom:1.2rem;">
+                        <div style="width:52px; height:52px; border-radius:14px; background:rgba(139,92,246,0.12); display:flex; align-items:center; justify-content:center; font-size:1.5rem; color:#8b5cf6;"><i class="fas fa-link"></i></div>
+                        <div><div style="font-weight:700; font-size:1.1rem;">مزامنة الاشتراكات المعلقة</div><div style="color:var(--text-muted); font-size:0.85rem;">تفعيل الاشتراكات المنتظرة</div></div>
+                    </div>
+                    <button class="btn" onclick="employeeSyncPending()" id="emp-btn-pending" style="width:100%; border-radius:12px; height:46px; font-weight:700; background:#8b5cf6; color:#fff; border:none;">
+                        <i class="fas fa-link"></i> مزامنة الاشتراكات المعلقة
+                    </button>
+                </div>
+                <div class="card" style="border-right:4px solid var(--accent);">
+                    <div style="display:flex; align-items:center; gap:1rem; margin-bottom:1.2rem;">
+                        <div style="width:52px; height:52px; border-radius:14px; background:rgba(16,185,129,0.12); display:flex; align-items:center; justify-content:center; font-size:1.5rem; color:var(--accent);"><i class="fas fa-sync-alt"></i></div>
+                        <div><div style="font-weight:700; font-size:1.1rem;">مزامنة مع المنصة</div><div style="color:var(--text-muted); font-size:0.85rem;">مزامنة شاملة لجميع البيانات</div></div>
+                    </div>
+                    <button class="btn" onclick="employeeSyncPlatform()" id="emp-btn-sync" style="width:100%; border-radius:12px; height:46px; font-weight:700; background:var(--accent); color:#fff; border:none;">
+                        <i class="fas fa-sync-alt"></i> مزامنة مع المنصة
+                    </button>
+                </div>
+            </div>
+        </section>
 
     </main>
 
@@ -2317,7 +2441,7 @@
     <!-- Group Entry Modal -->
     <div id="group-modal" class="modal-overlay" style="display: none;">
         <div class="modal-content">
-            <h3 id="group-modal-title" style="margin-bottom: 2rem; text-align: center;">بيانات المجموعة الجديدة</h3>
+            <h3 style="margin-bottom: 2rem; text-align: center;">بيانات المجموعة الجديدة</h3>
             <div class="form-group">
                 <label>اسم المجموعة (مثلاً: مجموعة السبت والأربعاء)</label>
                 <input type="text" id="group-name" placeholder="أدخل اسم المجموعة..." class="form-input">
@@ -2327,7 +2451,7 @@
                 <input type="text" id="group-time" placeholder="مثلاً: 4:00 عصراً" class="form-input">
             </div>
             <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
-                <button id="group-save-btn" class="btn btn-primary" style="flex: 2;" onclick="handleAddGroup()">حفظ المجموعة</button>
+                <button class="btn btn-primary" style="flex: 2;" onclick="handleAddGroup()">حفظ المجموعة</button>
                 <button class="btn" style="flex: 1; background: var(--bg-light);"
                     onclick="toggleModal('group-modal', false)">إلغاء</button>
             </div>
@@ -2534,30 +2658,38 @@
 
     <!-- Professional Student Report Modal -->
     <div id="report-modal" class="modal-overlay" style="display: none;">
-        <div class="modal-content"
-            style="max-width: 900px; padding: 0; background: #fff; box-shadow: var(--shadow-lg); position: relative; border-radius: 20px; overflow: hidden;">
+        <div class="modal-content rep-modal-content"
+            style="max-width: 920px; padding: 0; background: #fff; box-shadow: var(--shadow-lg); position: relative; border-radius: 20px; overflow: hidden;">
             <button class="modal-close-btn" onclick="toggleModal('report-modal', false)" style="top:20px; left:20px;">
                 <i class="fas fa-times"></i>
             </button>
+
+            <!-- Period navigation: not part of the printable area -->
+            <div id="report-period-selector" class="rep-period-bar no-print"></div>
+
             <div id="report-printable-area" class="report-print-area">
                 <div class="report-header">
                     <h1 style="color: var(--primary); margin-bottom: 0.5rem;">تقرير الأداء الشهري</h1>
                     <h3 id="report-teacher-name">المدرس: أ/ المدير العام</h3>
-                    <p id="report-date-range">للفترة: فبراير 2026</p>
+                    <p id="report-date-range">للفترة: ---</p>
                 </div>
 
                 <div class="report-grid">
-                    <div style="padding: 1rem; background: #f8fafc; border-radius: 12px;">
+                    <div class="rep-id-card">
                         <p><strong>اسم الطالب:</strong> <span id="rep-st-name">---</span></p>
                         <p><strong>الكود:</strong> <span id="rep-st-code">---</span></p>
+                        <p><strong>الصف الدراسي:</strong> <span id="rep-st-grade">---</span></p>
                     </div>
-                    <div style="padding: 1rem; background: #f8fafc; border-radius: 12px; text-align: left;">
+                    <div class="rep-id-card" style="text-align: left;">
                         <p><strong>إجمالي النقاط:</strong> <span id="rep-st-points">0</span></p>
+                        <p><strong>المجموعة:</strong> <span id="rep-st-group">---</span></p>
                         <p><strong>الرتبة:</strong> <span id="rep-st-rank">---</span></p>
                     </div>
                 </div>
 
-                <h3>📊 السجل الأكاديمي</h3>
+                <div id="report-top-info"><!-- Filled via JS: summary cards + subscription box --></div>
+
+                <h3>📊 السجل الأكاديمي التفصيلي</h3>
                 <table class="report-table">
                     <thead>
                         <tr>
@@ -2577,7 +2709,7 @@
                     <div>توقيع ولي الأمر: .......................</div>
                 </div>
             </div>
-            <div style="display: flex; gap: 1rem; margin-top: 1.5rem; justify-content: center;">
+            <div class="no-print" style="display: flex; gap: 1rem; padding: 0 1.5rem 1.5rem; justify-content: center;">
                 <button class="btn btn-primary" onclick="window.print()">
                     <i class="fas fa-print"></i> طباعة التقرير
                 </button>
@@ -2587,6 +2719,7 @@
             </div>
         </div>
     </div>
+
 
     <!-- Printable Card Modal -->
     <div id="print-modal" class="modal-overlay" style="display: none;">
@@ -3046,7 +3179,7 @@
                 <div style="margin-top: 2rem; display: flex; gap: 1rem;">
                     <button class="btn btn-primary"
                         style="flex: 2; height: 50px; font-weight: 700; background: var(--accent);"
-                        onclick="printDailyTreasuryReport()">
+                        onclick="showPrintDailyOptions()">
                         <i class="fas fa-print"></i> طباعة كشف التحصيل
                     </button>
                     <button class="btn" style="flex: 1; height: 50px; background: var(--bg-light);"
@@ -3198,77 +3331,333 @@
         <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
         <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
         <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+        
+        
+        
         <!-- Data file - must be loaded BEFORE app.js -->
         <script src="data.js?v=3" onerror="console.warn('data.js not found - fresh install mode');"></script>
         <script src="code-generator.js"></script>
-        <script src="grade-mapping.js"></script>
         <script src="archive_functions.js?v=4"></script>
-        <script src="app.js?v=8"></script>
+        <script src="app.js?v=7"></script>
+        <script src="platform-subscriptions.js?v=3"></script>
         <script>
-            if ('serviceWorker' in navigator) {
-                window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('./sw.js').then(async (registration) => {
-                        // تحديث تلقائي لو في نسخة جديدة
-                        registration.addEventListener('updatefound', () => {
-                            const worker = registration.installing;
-                            if (!worker) return;
-                            worker.addEventListener('statechange', () => {
-                                if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-                                    console.log('[SW] New version ready on next launch.');
-                                }
-                            });
-                        });
+    // ============================================================
+    //  نظام التحديث التلقائي للتطبيق — النسخة المحسّنة
+    //  ─────────────────────────────────────────────────────────
+    //  آلية العمل:
+    //   1. عند كل فتح → فحص فوري للـ SW + فحص دوري كل 10 دقائق
+    //   2. إذا تغيّر CACHE_VERSION → شريط تحديث أخضر + عداد 15 ث
+    //   3. زر "تحديث التطبيق الآن" في الإعدادات → تنظيف كامل وإعادة تحميل
+    //   4. بيانات IndexedDB / localStorage محفوظة دائماً
+    // ============================================================
 
-                        // ─── تسجيل Periodic Background Sync ───────────────────
-                        // بيشتغل في الـ background حتى لو البرنامج مش مفتوح
-                        // Android Chrome فقط — باقي المتصفحات هتعتمد على app.js
-                        try {
-                            const status = await navigator.permissions.query({ name: 'periodic-background-sync' });
-                            if (status.state === 'granted' && registration.periodicSync) {
-                                await registration.periodicSync.register('treasury-daily-archive', {
-                                    minInterval: 12 * 60 * 60 * 1000 // كل 12 ساعة كحد أدنى
-                                });
-                                console.log('[SW] Periodic sync registered for treasury archive');
-                                // إخبار الـ SW إنه يسجل كمان من جهته
-                                if (navigator.serviceWorker.controller) {
-                                    navigator.serviceWorker.controller.postMessage({ type: 'REGISTER_TREASURY_SYNC' });
-                                }
-                            }
-                        } catch (e) {
-                            console.log('[SW] periodicSync not available — app.js handles archiving on open');
-                        }
-                    }).catch((error) => console.warn('[SW] Registration failed', error));
+    let _swRegistration  = null;   // الـ registration الحالية
+    let _autoUpdateTimer = null;   // عداد التحديث التلقائي
+    let _updateAvailable = false;  // هل يوجد تحديث جاهز؟
 
-                    // ─── استقبال طلبات الأرشفة من الـ SW ────────────────────
-                    // لما الـ SW يبعت RUN_TREASURY_ARCHIVE، app.js يشغل الأرشفة
-                    navigator.serviceWorker.addEventListener('message', (event) => {
-                        if (event.data && event.data.type === 'RUN_TREASURY_ARCHIVE') {
-                            console.log('[SW→app] Running treasury archive for:', event.data.date);
-                            if (typeof autoArchiveDailyTreasury === 'function') {
-                                autoArchiveDailyTreasury();
-                                // أبلغ الـ SW إن الأرشفة اتعملت
-                                if (navigator.serviceWorker.controller) {
-                                    navigator.serviceWorker.controller.postMessage({
-                                        type: 'TREASURY_ARCHIVE_DONE',
-                                        date: event.data.date
-                                    });
-                                }
-                            }
-                        }
-                    });
-                });
+    // ─── شريط التحديث العلوي ───────────────────────────────────
+    function injectUpdateBanner() {
+      if (document.getElementById('sw-update-banner')) return;
+      const banner = document.createElement('div');
+      banner.id = 'sw-update-banner';
+      banner.innerHTML = `
+        <div style="
+          position: fixed; top: 0; left: 0; right: 0; z-index: 99999;
+          background: linear-gradient(135deg, #10b981, #059669);
+          color: white; padding: 12px 20px;
+          display: flex; align-items: center; justify-content: space-between;
+          gap: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+          font-family: 'Outfit', 'Segoe UI', sans-serif; direction: rtl;
+          animation: slideDownBanner 0.4s ease-out;
+        ">
+          <style>
+            @keyframes slideDownBanner {
+              from { transform: translateY(-100%); opacity: 0; }
+              to   { transform: translateY(0);     opacity: 1; }
             }
+          </style>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="font-size:1.4rem;">🔄</span>
+            <div>
+              <div style="font-weight:700; font-size:0.95rem;">تحديث جديد للتطبيق متاح!</div>
+              <div style="font-size:0.78rem; opacity:0.85;" id="sw-update-countdown">
+                سيُطبَّق التحديث تلقائياً خلال 15 ثانية...
+              </div>
+            </div>
+          </div>
+          <button onclick="applyUpdate()" style="
+            background: white; color: #059669;
+            border: none; border-radius: 10px;
+            padding: 8px 20px; font-weight: 800;
+            font-size: 0.9rem; cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+            white-space: nowrap; flex-shrink: 0;
+          ">تحديث الآن ✨</button>
+        </div>`;
+      document.body.prepend(banner);
+    }
+
+    // ─── تطبيق التحديث (من البانر أو الزر اليدوي) ─────────────
+    function applyUpdate() {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
+      }
+      setTimeout(() => window.location.reload(true), 350);
+    }
+
+    // ─── عداد تنازلي ───────────────────────────────────────────
+    function startAutoUpdateCountdown(seconds) {
+      let remaining = seconds;
+      const el = document.getElementById('sw-update-countdown');
+      _autoUpdateTimer = setInterval(() => {
+        remaining--;
+        if (el) el.textContent = 'سيُطبَّق التحديث تلقائياً خلال ' + remaining + ' ثانية...';
+        if (remaining <= 0) {
+          clearInterval(_autoUpdateTimer);
+          applyUpdate();
+        }
+      }, 1000);
+    }
+
+    // ─── تحديث حالة الكارت في الإعدادات ──────────────────────
+    function _setUpdateCardStatus(state) {
+      // state: 'checking' | 'latest' | 'available' | 'offline'
+      const dot  = document.getElementById('update-status-dot');
+      const text = document.getElementById('update-status-text');
+      const last = document.getElementById('update-last-check');
+      if (!dot || !text) return;
+
+      const map = {
+        checking:  { color: '#f59e0b', msg: 'جاري فحص التحديثات...' },
+        latest:    { color: '#10b981', msg: '✅ أنت على آخر إصدار' },
+        available: { color: '#ef4444', msg: '🔴 يوجد تحديث جديد — اضغط للتثبيت' },
+        offline:   { color: '#94a3b8', msg: '⚫ غير متصل بالإنترنت' },
+        error:     { color: '#f59e0b', msg: '⚠️ تعذّر فحص التحديثات' },
+      };
+      const s = map[state] || map.error;
+      dot.style.background  = s.color;
+      text.textContent       = s.msg;
+      text.style.color       = s.color;
+      if (last) last.textContent = 'آخر فحص: ' + new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+
+      // لو يوجد تحديث → نُضيء الزر
+      const btn = document.getElementById('btn-force-update');
+      if (btn) {
+        if (state === 'available') {
+          btn.style.background = 'linear-gradient(135deg,#ef4444,#dc2626)';
+          btn.innerHTML = '<i class="fas fa-bolt"></i> تثبيت التحديث الآن!';
+        } else {
+          btn.style.background = 'linear-gradient(135deg,#0ea5e9,#0284c7)';
+          btn.innerHTML = '<i class="fas fa-cloud-download-alt"></i> تحديث التطبيق الآن';
+        }
+      }
+    }
+
+    // ─── فحص يدوي (من زر الإعدادات) ──────────────────────────
+    async function checkForUpdatesManual() {
+      if (!navigator.onLine) {
+        _setUpdateCardStatus('offline');
+        if (typeof showNotification === 'function') showNotification('⚫ لا يوجد اتصال بالإنترنت', 'warning');
+        return;
+      }
+      _setUpdateCardStatus('checking');
+      if (typeof showNotification === 'function') showNotification('🔍 جاري فحص التحديثات...', 'info');
+      try {
+        if (_swRegistration) {
+          await _swRegistration.update();
+          // نتيجة الفحص ستأتي عبر updatefound أو بعد ثانية
+          setTimeout(() => {
+            if (!_updateAvailable) _setUpdateCardStatus('latest');
+          }, 2500);
+        } else {
+          _setUpdateCardStatus('error');
+        }
+      } catch (e) {
+        _setUpdateCardStatus('error');
+        if (typeof showNotification === 'function') showNotification('⚠️ تعذّر فحص التحديثات', 'warning');
+      }
+    }
+
+    // ─── تحديث إجباري كامل (الزر الرئيسي) ────────────────────
+    async function forceAppUpdate() {
+      const btn = document.getElementById('btn-force-update');
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري التحديث...'; }
+
+      try {
+        // 1. لو في تحديث جاهز → طبّقه مباشرة
+        if (_updateAvailable && _swRegistration && _swRegistration.waiting) {
+          _swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+          setTimeout(() => window.location.reload(true), 400);
+          return;
+        }
+
+        // 2. تنظيف كل الـ Caches القديمة
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(k => caches.delete(k)));
+          console.log('[Update] Cleared', keys.length, 'caches');
+        }
+
+        // 3. تحديث الـ SW ثم إعادة التحميل
+        if (_swRegistration) {
+          try { await _swRegistration.update(); } catch(e) {}
+        }
+
+        // 4. إعادة تحميل بـ cache-bust في الـ URL
+        if (typeof showNotification === 'function') showNotification('🔄 جاري تحميل آخر إصدار...', 'info');
+        setTimeout(() => {
+          const url = new URL(window.location.href);
+          url.searchParams.set('_v', Date.now());
+          window.location.replace(url.toString());
+        }, 600);
+
+      } catch (err) {
+        console.error('[Update] Error:', err);
+        // Fallback: hard reload بدون SW
+        if (typeof showNotification === 'function') showNotification('🔄 جاري إعادة التحميل...', 'info');
+        setTimeout(() => window.location.reload(true), 500);
+      }
+    }
+
+    // ─── تسجيل Service Worker ──────────────────────────────────
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+          .then(async (registration) => {
+            _swRegistration = registration;
+            _setUpdateCardStatus('checking');
+
+            // فحص فوري عند الفتح
+            try {
+              await registration.update();
+            } catch (e) {
+              console.log('[SW] Offline — update check skipped');
+              _setUpdateCardStatus('offline');
+            }
+
+            // SW جديد وُجد وبدأ تحميله
+            registration.addEventListener('updatefound', () => {
+              const newWorker = registration.installing;
+              if (!newWorker) return;
+              console.log('[SW] New version downloading...');
+              _setUpdateCardStatus('checking');
+
+              newWorker.addEventListener('statechange', () => {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                  console.log('[SW] New version ready!');
+                  _updateAvailable = true;
+                  _setUpdateCardStatus('available');
+                  injectUpdateBanner();
+                  startAutoUpdateCountdown(15);
+                } else if (newWorker.state === 'installed' && !navigator.serviceWorker.controller) {
+                  // أول تثبيت — التطبيق جاهز للعمل offline
+                  _setUpdateCardStatus('latest');
+                }
+              });
+            });
+
+            // لو لا يوجد installing/waiting → أنت على آخر إصدار
+            if (!registration.installing && !registration.waiting) {
+              setTimeout(() => {
+                if (!_updateAvailable) _setUpdateCardStatus('latest');
+              }, 2000);
+            }
+
+            // فحص دوري كل 10 دقائق (في الخلفية)
+            setInterval(async () => {
+              if (!navigator.onLine) return;
+              try { await registration.update(); } catch (e) {}
+            }, 10 * 60 * 1000);
+
+            // استقبال رسائل من الـ SW
+            navigator.serviceWorker.addEventListener('message', (event) => {
+              if (!event.data) return;
+
+              if (event.data.type === 'SW_UPDATED') {
+                const banner = document.getElementById('sw-update-banner');
+                if (banner) banner.remove();
+                if (_autoUpdateTimer) clearInterval(_autoUpdateTimer);
+                _updateAvailable = false;
+                _setUpdateCardStatus('latest');
+                console.log('[SW] Now running version:', event.data.version);
+              }
+
+              if (event.data.type === 'RUN_TREASURY_ARCHIVE') {
+                if (typeof autoArchiveDailyTreasury === 'function') {
+                  autoArchiveDailyTreasury();
+                  if (navigator.serviceWorker.controller) {
+                    navigator.serviceWorker.controller.postMessage({
+                      type: 'TREASURY_ARCHIVE_DONE',
+                      date: event.data.date
+                    });
+                  }
+                }
+              }
+            });
+
+            // تسجيل Periodic Sync للخزنة (Android Chrome فقط)
+            try {
+              const status = await navigator.permissions.query({ name: 'periodic-background-sync' });
+              if (status.state === 'granted' && registration.periodicSync) {
+                await registration.periodicSync.register('treasury-daily-archive', {
+                  minInterval: 12 * 60 * 60 * 1000
+                });
+                if (navigator.serviceWorker.controller) {
+                  navigator.serviceWorker.controller.postMessage({ type: 'REGISTER_TREASURY_SYNC' });
+                }
+              }
+            } catch (e) {
+              // periodicSync غير مدعوم
+            }
+
+          })
+          .catch((error) => {
+            console.warn('[SW] Registration failed:', error);
+            _setUpdateCardStatus('error');
+          });
+      });
+    } else {
+      // متصفح لا يدعم SW — نُظهر حالة مناسبة
+      setTimeout(() => _setUpdateCardStatus('error'), 500);
+    }
+
+    // تصدير الدوال للاستخدام العام
+    window.applyUpdate          = applyUpdate;
+    window.forceAppUpdate       = forceAppUpdate;
+    window.checkForUpdatesManual = checkForUpdatesManual;
         </script>
 
-    <!-- Developer Credit Badge -->
-    <a id="dev-credit-badge" href="https://wa.me/20010011352771" target="_blank" rel="noopener noreferrer"
-        aria-label="Contact the developer on WhatsApp">
-        <i class="fab fa-whatsapp"></i>
-        <span class="dev-credit-text">
-            <strong>Developed By Ahmed Amr Aboulhaj</strong>
-            <small>WhatsApp: 010011352771</small>
-        </span>
-    </a>
+    <script>
+    /* ── PWA Install Logic ─── */
+    let _deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      _deferredPrompt = e;
+      const btn = document.getElementById('pwa-install-btn');
+      if (btn) btn.style.display = 'flex';
+    });
+    window.addEventListener('appinstalled', () => {
+      _deferredPrompt = null;
+      const btn = document.getElementById('pwa-install-btn');
+      if (btn) btn.style.display = 'none';
+    });
+    async function triggerPWAInstall() {
+      if (!_deferredPrompt) {
+        if (window.matchMedia('(display-mode: standalone)').matches) {
+          alert('التطبيق مثبت بالفعل! ✅');
+        } else {
+          alert('لتثبيت التطبيق يدوياً:\n\nأندرويد Chrome: اضغط ⋮ → "إضافة إلى الشاشة الرئيسية"\nآيفون Safari: اضغط Share → "Add to Home Screen"');
+        }
+        return;
+      }
+      _deferredPrompt.prompt();
+      const { outcome } = await _deferredPrompt.userChoice;
+      _deferredPrompt = null;
+      const btn = document.getElementById('pwa-install-btn');
+      if (btn) btn.style.display = 'none';
+    }
+    </script>
+
 </body>
 
 </html>

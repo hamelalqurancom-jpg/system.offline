@@ -19,14 +19,9 @@ let platformSubSelectedCourses = [];
 // ============================================
 
 /** هل يوجد اتصال بالإنترنت فعلياً (وليس فقط navigator.onLine) */
+// ─── معطّلة — النظام أوفلاين دائماً ───────────────────────────
 async function isReallyOnline() {
-    if (!navigator.onLine) return false;
-    try {
-        const ready = await ensureFirebaseInitialized();
-        return !!ready;
-    } catch (e) {
-        return false;
-    }
+    return false;  // النظام يعمل أوفلاين فقط بدون اتصال خارجي
 }
 
 /** قائمة كورسات المنصة المتاحة للصف الحالي (أو الكل إن لم يوجد صف) */
@@ -61,157 +56,19 @@ function getAvailablePlatformCourses(searchTerm = '') {
  *  • course_codes تُجلب بنجاح وتحتوي بيانات كل كورس (id, title, grade, price).
  *  • نستخرج الكورسات الفريدة منها مباشرة بدلاً من ترك القائمة فارغة.
  */
+// ─── refreshPlatformCourses: تعمل من الأكواد المحلية فقط بدون Firebase ──────
 async function refreshPlatformCourses() {
-    const btn = document.getElementById('btn-refresh-platform-courses');
-    try {
-        const online = await isReallyOnline();
-        if (!online) {
-            // offline: حاول البناء من course_codes المحلية
-            const built = _buildCoursesFromCourseCodes();
-            if (built.length) {
-                db.platformCourses = built;
-                await StorageEngine.save('platformCourses', built);
-                showNotification(`لا يوجد إنترنت — تم بناء ${built.length} كورس من الأكواد المحلية.`, 'warning');
-                if (typeof populateCycleCourseSelect === 'function') populateCycleCourseSelect();
-                return true;
-            }
-            showNotification('لا يوجد اتصال بالإنترنت. سيتم استخدام آخر نسخة محفوظة من الكورسات.', 'warning');
-            return false;
-        }
-
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري تحديث الكورسات...';
-        }
-
-        let courses = [];
-        let sourceUsed = '';
-
-        // ─── المحاولة 0: platform_data/courses_list (المصدر الحقيقي للمنصة) ───────────────────
-        try {
-            const doc = await window.db.collection('platform_data').doc('courses_list').get();
-            if (doc.exists) {
-                const data = doc.data();
-                if (Array.isArray(data.items) && data.items.length > 0) {
-                    data.items.forEach(c => {
-                        courses.push({
-                            id: String(c.id),
-                            courseId: String(c.id),
-                            courseTitle: c.title || 'كورس بدون اسم',
-                            grade: c.grade || '',
-                            price: Number(c.price || 0),
-                            status: c.status || 'active'
-                        });
-                    });
-                    sourceUsed = 'platform_data/courses_list';
-                    console.log('[COURSES] platform_data/courses_list ✅', courses.length);
-                }
-            }
-        } catch (e) {
-            console.warn('[COURSES] platform_data/courses_list خطأ:', e.message);
-        }
-
-        // ─── المحاولة 1: platform_courses ───────────────────────────
-        if (!courses.length) {
-            try {
-                const snap1 = await window.db.collection('platform_courses').get();
-                if (!snap1.empty) {
-                    snap1.forEach(doc => {
-                        const d = doc.data();
-                        courses.push({
-                            id: doc.id,
-                            courseId: d.courseId || d.id || doc.id,
-                            courseTitle: d.courseTitle || d.title || d.name || 'كورس بدون اسم',
-                            grade: d.grade || d.gradeId || '',
-                            price: Number(d.price || d.unitPrice || d.cost || 0),
-                            status: d.status || 'active'
-                        });
-                    });
-                    sourceUsed = 'platform_courses';
-                    console.log('[COURSES] platform_courses ✅', courses.length);
-                } else {
-                    console.warn('[COURSES] platform_courses فارغة — جاري تجربة مسار بديل...');
-                }
-            } catch (e) {
-                console.warn('[COURSES] platform_courses خطأ:', e.message);
-            }
-        }
-
-        // ─── المحاولة 2: courses ─────────────────────────────────────
-        if (!courses.length) {
-            try {
-                const snap2 = await window.db.collection('courses').get();
-                if (!snap2.empty) {
-                    snap2.forEach(doc => {
-                        const d = doc.data();
-                        courses.push({
-                            id: doc.id,
-                            courseId: d.courseId || d.id || doc.id,
-                            courseTitle: d.courseTitle || d.title || d.name || 'كورس بدون اسم',
-                            grade: d.grade || d.gradeId || '',
-                            price: Number(d.price || d.unitPrice || d.cost || 0),
-                            status: d.status || 'active'
-                        });
-                    });
-                    sourceUsed = 'courses';
-                    console.log('[COURSES] courses ✅', courses.length);
-                } else {
-                    console.warn('[COURSES] courses فارغة أيضاً.');
-                }
-            } catch (e) {
-                console.warn('[COURSES] courses خطأ:', e.message);
-            }
-        }
-
-        // ─── Fallback: بناء من course_codes ──────────────────────────
-        if (!courses.length) {
-            console.warn('[COURSES] لا توجد كورسات من Firebase — سيتم البناء من course_codes.');
-            // تحديث course_codes من Firebase أولاً
-            try {
-                const codesSnap = await window.db.collection('course_codes').get();
-                if (!codesSnap.empty) {
-                    const freshCodes = [];
-                    codesSnap.forEach(doc => freshCodes.push({ id: doc.id, ...doc.data() }));
-                    db.courseCodes = freshCodes;
-                    await StorageEngine.save('courseCodes', freshCodes);
-                    console.log('[COURSES] course_codes محدّثة:', freshCodes.length);
-                }
-            } catch (e) {
-                console.warn('[COURSES] تعذّر تحديث course_codes:', e.message);
-            }
-            courses = _buildCoursesFromCourseCodes();
-            sourceUsed = 'course_codes (fallback)';
-            console.log('[COURSES] courses مبنية من course_codes:', courses.length);
-        }
-
-        db.platformCourses = courses;
-        await StorageEngine.save('platformCourses', courses);
-
-        if (courses.length) {
-            showNotification(
-                `✅ تم تحديث ${courses.length} كورس من (${sourceUsed}). يمكنك الاختيار الآن.`,
-                'success'
-            );
-        } else {
-            showNotification(
-                '⚠️ لا توجد كورسات في قاعدة البيانات. تأكد من إضافة الكورسات على المنصة.',
-                'warning'
-            );
-        }
-
+    // يبني الكورسات من course_codes المحلية فقط بدون أي اتصال خارجي
+    const built = _buildCoursesFromCourseCodes();
+    if (built.length) {
+        db.platformCourses = built;
+        await StorageEngine.save('platformCourses', built);
+        showNotification(`✅ تم بناء ${built.length} كورس من الأكواد المحلية.`, 'success');
         if (typeof populateCycleCourseSelect === 'function') populateCycleCourseSelect();
         return true;
-
-    } catch (err) {
-        console.error('refreshPlatformCourses failed', err);
-        showNotification('حدث خطأ أثناء تحديث الكورسات: ' + err.message, 'error');
-        return false;
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="fas fa-cloud-download-alt"></i> تحديث الكورسات';
-        }
     }
+    showNotification('لا توجد أكواد كورسات محلية بعد. أضف الأكواد يدوياً أولاً.', 'warning');
+    return false;
 }
 
 /**
@@ -679,85 +536,18 @@ async function recordPlatformSubscription(student, coursesInput) {
  * يرسل مجموعة من سجلات الاشتراك إلى Firebase ويحدّث حالة المزامنة محلياً.
  * يعيد { success, syncedCount }
  */
+// ─── معطّلة — النظام أوفلاين فقط ───────────────────────────────
 async function syncPlatformSubscriptionRecords(records) {
-    try {
-        const firebaseReady = await ensureFirebaseInitialized();
-        if (!firebaseReady) return { success: false, syncedCount: 0 };
-
-        let synced = 0;
-        for (const record of records) {
-            try {
-                await window.db.collection('platform_subscriptions').doc(record.id).set({
-                    studentId: String(record.student_id),
-                    studentCode: record.studentCode,
-                    courseId: record.course_id,
-                    courseTitle: record.course_title,
-                    amount: record.amount,
-                    subscriptionDate: record.payment_date.split('T')[0],
-                    subscriptionSource: 'center',
-                    paymentStatus: 'paid',
-                    paid: true,
-                    offlineStudentId: record.student_id,
-                    createdAt: record.created_at
-                }, { merge: true });
-
-                // إضافة الطالب لقائمة المشتركين في الكورس
-                await window.db.collection('platform_courses').doc(String(record.course_id))
-                    .collection('subscribers').doc(String(record.studentCode)).set({
-                        studentCode: record.studentCode,
-                        studentId: String(record.student_id),
-                        subscriptionDate: record.payment_date.split('T')[0],
-                        subscriptionSource: 'center',
-                        paid: true
-                    }, { merge: true });
-
-                record.sync_status = 1;
-                synced++;
-            } catch (e) {
-                console.error('Failed to sync subscription record', record.id, e);
-            }
-        }
-
-        // تحديث الحالة محلياً
-        if (synced > 0) {
-            await StorageEngine.save('platformSubscriptions', records.filter(r => r.sync_status === 1));
-        }
-
-        return { success: synced === records.length, syncedCount: synced };
-    } catch (err) {
-        console.error('syncPlatformSubscriptionRecords failed', err);
-        return { success: false, syncedCount: 0 };
-    }
+    return { success: false, syncedCount: 0 };
 }
 
 /**
  * يبحث عن كل الاشتراكات المعلّقة (sync_status = 0) ويحاول رفعها للمنصة.
  * يُستدعى تلقائياً عند عودة الاتصال، ويمكن استدعاؤه يدوياً من زر "مزامنة الآن".
  */
+// ─── معطّلة — النظام أوفلاين فقط ───────────────────────────────
 async function syncPendingPlatformSubscriptions() {
-    const pending = (db.platformSubscriptions || []).filter(r => r.sync_status === 0);
-    if (pending.length === 0) {
-        showNotification('لا توجد اشتراكات معلّقة للمزامنة ✅', 'info');
-        return;
-    }
-
-    const online = await isReallyOnline();
-    if (!online) {
-        showNotification(`لا يوجد اتصال بالإنترنت. يوجد ${pending.length} اشتراك معلّق سيتم رفعه تلقائياً عند الاتصال`, 'warning');
-        return;
-    }
-
-    showNotification(`🔄 جاري رفع ${pending.length} اشتراك معلّق إلى المنصة...`, 'info');
-    const result = await syncPlatformSubscriptionRecords(pending);
-
-    if (result.syncedCount > 0) {
-        showNotification(`✅ تم رفع ${result.syncedCount} من ${pending.length} اشتراك معلّق إلى المنصة`, 'success');
-    }
-    if (result.syncedCount < pending.length) {
-        showNotification(`⚠️ تبقى ${pending.length - result.syncedCount} اشتراك لم تتم مزامنته بعد`, 'warning');
-    }
-
-    updatePendingSyncBadge();
+    showNotification('⚠️ خاصية المزامنة معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
 }
 
 /** عداد الاشتراكات المعلّقة - يُعرض كشارة على شاشة أكواد المنصة */
@@ -863,96 +653,9 @@ function showReceivedPlatformCourses() {
  * 4. تحديث البيانات المطلوبة
  * ثم يعرض تقريراً بالنتائج.
  */
+// ─── معطّلة — النظام أوفلاين فقط ───────────────────────────────
 async function syncWithPlatform() {
-    const btn = document.getElementById('btn-sync-platform');
-    const results = [];
-    const errors = [];
-
-    // إظهار مؤشر التحميل
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جاري المزامنة...';
-    }
-
-    // التحقق من الاتصال
-    const online = await isReallyOnline();
-    if (!online) {
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = '<i class="fas fa-sync-alt"></i> مزامنة مع المنصة';
-        }
-        showNotification('❌ لا يوجد اتصال بالإنترنت. تأكد من الاتصال وحاول مجدداً.', 'error');
-        return;
-    }
-
-    // ─── الخطوة 1: تحديث الكورسات (مع fallback تلقائي) ───
-    try {
-        if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> (1/4) تحديث الكورسات...';
-        // نستخدم refreshPlatformCourses التي تجرب مسارات متعددة تلقائياً
-        const didRefresh = await refreshPlatformCourses();
-        const count = (db.platformCourses || []).length;
-        results.push(`✅ تم تحديث ${count} كورس بنجاح`);
-    } catch (err) {
-        console.error('Step 1 failed', err);
-        errors.push(`❌ تحديث الكورسات: ${err.message}`);
-    }
-
-    // ─── الخطوة 2: مزامنة الاشتراكات المعلّقة ───
-    try {
-        if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> (2/4) مزامنة الاشتراكات...';
-        const pending = (db.platformSubscriptions || []).filter(r => r.sync_status === 0);
-        if (pending.length > 0) {
-            const syncResult = await syncPlatformSubscriptionRecords(pending);
-            if (syncResult.syncedCount > 0) {
-                results.push(`✅ تم مزامنة ${syncResult.syncedCount} اشتراك معلّق`);
-            }
-            if (syncResult.syncedCount < pending.length) {
-                errors.push(`⚠️ تبقى ${pending.length - syncResult.syncedCount} اشتراك لم يُزامَن`);
-            }
-        } else {
-            results.push(`✅ لا توجد اشتراكات معلّقة (كل شيء محدّث)`);
-        }
-        updatePendingSyncBadge();
-    } catch (err) {
-        console.error('Step 2 failed', err);
-        errors.push(`❌ مزامنة الاشتراكات: ${err.message}`);
-    }
-
-    // ─── الخطوة 3: استلام الأكواد من المنصة ───
-    try {
-        if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> (3/4) استلام الأكواد...';
-        const codesSnapshot = await window.db.collection('course_codes').get();
-        const imported = [];
-        codesSnapshot.forEach(doc => imported.push({ id: doc.id, ...doc.data() }));
-        db.courseCodes = imported;
-        await StorageEngine.save('courseCodes', imported);
-        if (typeof renderPlatformCodesSection === 'function') renderPlatformCodesSection();
-        results.push(`✅ تم استلام ${imported.length} كود من المنصة`);
-    } catch (err) {
-        console.error('Step 3 failed', err);
-        errors.push(`❌ استلام الأكواد: ${err.message}`);
-    }
-
-    // ─── الخطوة 4: تحديث البيانات المطلوبة ───
-    try {
-        if (btn) btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> (4/4) تحديث البيانات...';
-        await db.save();
-        if (typeof updateDashboardStats === 'function') updateDashboardStats();
-        if (typeof renderPlatformCodesSection === 'function') renderPlatformCodesSection();
-        results.push(`✅ تم تحديث بيانات المنصة`);
-    } catch (err) {
-        console.error('Step 4 failed', err);
-        errors.push(`❌ تحديث البيانات: ${err.message}`);
-    }
-
-    // ─── إعادة الزر ───
-    if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fas fa-sync-alt"></i> مزامنة مع المنصة';
-    }
-
-    // ─── عرض تقرير النتائج ───
-    showSyncResultsModal(results, errors);
+    showNotification('⚠️ خاصية المزامنة معطّلة — النظام يعمل أوفلاين فقط.', 'warning');
 }
 
 /**
